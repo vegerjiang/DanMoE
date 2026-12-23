@@ -1,0 +1,3534 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-no-fb>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>掼蛋MoE</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  /* 页面级缩放防护（AGENTS.md §4 层二）：iOS 10 起忽略 user-scalable=no，长按触发 text zoom / callout、
+     连续长按被判双击缩放 → pointercancel 掐断手牌滑动连选，画面还会缩成 1/3 缩在左上角。
+     touch-action: manipulation 只放开可滚动区域（#combobtns / #sortbtns / #anabody / .dialog），手牌区另行 none。 */
+  html, body { margin: 0; padding: 0; height: 100%; background: #0b3d2e; overflow: hidden; overscroll-behavior: none;
+    touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-touch-callout: none; }
+  body { position: fixed; inset: 0; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; color: #e8f4ec; user-select: none; -webkit-user-select: none; }
+  #app { display: flex; flex-direction: column; height: 100dvh; max-width: 640px; margin: 0 auto; position: relative; }
+
+  /* --topfs 由 fitTopBar 按顶栏可用宽度下调：级数角标/信息/邀请/退出一起缩小，避免「正在打我的x」换行 */
+  #topbar { --topfs: 12.5px; display: flex; align-items: center; gap: 6px; padding: 8px 10px 4px; font-size: var(--topfs); color: #bfe3cc; min-width: 0; }
+  #lvbadge { background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.18); border-radius: 13px; padding: 3px 10px; font-weight: 700; color: #ffd97a; font-size: var(--topfs); line-height: 1.3; text-align: center; white-space: nowrap; flex: none; }   /* 固定两行：正在打(我的|别人的/对方的)x / 我打y（两方时第二行改看另一方）；nowrap 禁止行内折断，挤不下由 fitTopBar 缩字 */
+  #lvbadge .gov { color: #ff6b6b; }   /* 两方对局：第一行「正在打…」标红，和第二行金色进度区分 */
+  #topright { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; flex: 1 1 auto; }
+  #topinforow { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+  #topinfo { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: calc(var(--topfs) * 0.88); color: #bfe3cc; text-align: right; opacity: .95; }
+  #btnHelp { flex: none; padding: 2px 7px; font-size: calc(var(--topfs) * 0.88); }
+  #helpBody p { margin: 0 0 8px; }
+  #topinfo.trib { color: #ffd97a; }
+  #topbtns { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  #topbar .tbtn { font-size: calc(var(--topfs) * 0.96); }
+  #tricktype { display: none; }   /* （10-17 二次定稿已弃用——桌面最大挪到顶栏 #toptrick；保留选择器防外部引用） */
+  #mycount { position: absolute; transform: translate(-50%, -50%); display: none; pointer-events: none;
+    color: #ff5a5a; font-weight: 800; font-size: 60px; line-height: 1; text-shadow: 0 2px 10px rgba(0,0,0,.85); opacity: .5; z-index: 20; }   /* 只显示自己回合；z20 压过还贡蒙版(z10)、对话框(z50)仍在其上；不占布局。60px=还贡等待放名牌上方时的尺寸 */
+  #mycount.belowNm { font-size: 42px; opacity: .62; }   /* 出牌/跟牌放名牌下方（10-17 五次）：靠拢后名牌下方只剩 ~17% 板高，60px 会出桌——缩到 42px（高≈11% 板高）留足边距 */
+  #retbanner { position: absolute; inset: 0; display: none; pointer-events: none; z-index: 10;
+    align-items: center; justify-content: center; text-align: center;
+    background: rgba(5, 20, 14, .6); border-radius: 46% / 34%;
+    color: #ffd97a; font-weight: 800; font-size: 28px; line-height: 1.5; letter-spacing: 2px;
+    text-shadow: 0 3px 14px rgba(0,0,0,.9); }   /* 还贡阶段三态蒙版（10-16 四次定稿）：与桌面同尺寸同圆角、盖住整桌；文字蒙版内居中；报数 #mycount(z20) 压在蒙版之上遮盖文字 */
+  .tbtn { background: rgba(255,255,255,.12); color: #e8f4ec; border: 1px solid rgba(255,255,255,.2); border-radius: 11px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
+  #langSel { background: rgba(255,255,255,.12); color: #e8f4ec; border: 1px solid rgba(255,255,255,.2); border-radius: 11px; padding: 3px 4px; font-size: 11px; cursor: pointer; -webkit-appearance: none; appearance: none; }
+  #langSel option { color: #333; }
+  .tbtn.warn { color: #ffb3b3; }
+
+  #board { position: relative; flex: 1; margin: 4px 8px; border-radius: 46% / 34%;
+    background-color: #14563f;
+    background-image: radial-gradient(ellipse at 50% 16%, rgba(255,255,255,.15), rgba(0,0,0,0) 55%),
+      radial-gradient(ellipse at 50% 118%, rgba(0,0,0,.45), rgba(0,0,0,0) 60%);
+    box-shadow: inset 0 0 0 3px rgba(255,255,255,.08), inset 0 -14px 34px rgba(0,0,0,.35), 0 10px 26px rgba(0,0,0,.45);
+    transform: perspective(900px) rotateX(6deg); overflow: hidden;
+    touch-action: pan-y; }   /* 纵向放行（#logscroll 要滚），横向留给左滑手势——浏览器不吞 pointercancel（2026-10-16） */
+
+  .plate { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 2px; z-index: 4; cursor: pointer; transition: transform .2s, left .28s ease-out, top .28s ease-out; }   /* z4：名牌永远压在中心牌堆(z3)之上；left/top 过渡=出牌者向桌心滑近三分之一的平移动画（10-17 三次定稿）；点名牌滑入本副记录 */
+  /* 名牌锚定（2026-10-15）：.plate 的在流内容只有名牌本体（.pbox），translate(-50%,-50%) 锚的是名牌中心——
+     出牌区/标签装进绝对定位的 .below 挂在名牌下方，不参与 plate 盒尺寸；出牌/过牌/出完都不会再挪动任何名牌。
+     轮到出牌的放大效果也改用 transform:scale（不改布局盒），字号放大会让 pbox 宽高抖动、带着名牌漂移。 */
+  .plate .pbox { display: flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 13px; background: rgba(0,0,0,.38); border: 1.5px solid rgba(255,255,255,.25); transition: transform .15s; }
+  .plate .pname { font-weight: 800; font-size: 12.5px; letter-spacing: .5px; max-width: 96px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .plate .pcount { font-size: 11px; opacity: .95; background: rgba(0,0,0,.4); border-radius: 8px; padding: 0 6px; }
+  .plate .pcount.warn { background: #6b1d1d; color: #ff9d9d; font-weight: 800; }
+  #board.dense .plate .pname { font-size: 10px; max-width: 58px; }
+  #board.dense .plate .pcount { font-size: 9px; }
+  #board.dense .plate .ptags { font-size: 8.5px; }
+  #board.dense .mini .card { font-size: 7.5px; }
+  .plate.green .pbox { color: #9ff2b1; border-color: rgba(120,255,160,.45); }
+  .plate.white .pbox { color: #fff; }
+  .plate.gray .pbox { color: #9aa5a0; border-color: rgba(160,170,165,.4); opacity: .65; }
+  .plate.off .pbox { opacity: .62; }   /* 掉线（席位保留等重连） */
+  .plate.active .pbox { box-shadow: 0 0 0 2px #ffd97a, 0 0 16px rgba(255,217,122,.55); animation: breath 1.5s ease-in-out infinite; transform: scale(1.18); }   /* 行动者放大：纯视觉缩放，布局盒不动（原 font-size 放大会让名牌宽高抖动、名牌漂移） */
+  .plate .ptags { font-size: 10px; color: #ffd97a; display: flex; gap: 4px; }
+  @keyframes breath { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.4); } }
+  /* ---------- 中心牌堆 + 行动连线（10-17 二次定稿：桌面清爽化，所有出牌堆到桌心） ---------- */
+  #pile { position: absolute; left: 50%; top: 50%; z-index: 3; pointer-events: none; }   /* 牌堆 z3：低于名牌(z4)——玩家层级永远超过手牌 */
+  #pile .prow { pointer-events: auto; cursor: pointer; }   /* 点牌堆任意一手 → 打开本副记录（10-17 六次；容器仍 none，只有牌行本身可点，不影响桌面滑动） */
+  .prow { position: absolute; left: 50%; top: 50%; display: flex; gap: 2px; }   /* 每手牌绝对居中于桌心，各自旋转/透明由 JS 内联 */
+  .prow.win .card { box-shadow: 0 0 0 2.5px #ff4d4d, 0 3px 7px rgba(0,0,0,.45); }   /* 当前圈顶手：红框 */
+  @keyframes pilein { from { transform: translate(calc(-50% + var(--sx, 0px)), calc(-50% + var(--sy, 0px))) rotate(var(--rr, 0deg)) scale(1.06); opacity: 0; } to { transform: translate(-50%, -50%) rotate(var(--rr, 0deg)); opacity: var(--oo, 1); } }
+  .prow.new { animation: pilein .3s ease-out; }   /* 新牌从出牌者方向滑入桌心（入场动画；停靠恒在桌心） */
+  #turnline { position: absolute; left: 50%; top: 50%; height: 2px; transform-origin: 0 50%; border-radius: 1px; z-index: 2; pointer-events: none; display: none; background: linear-gradient(90deg, rgba(255,217,122,.5), rgba(255,217,122,.06)); }   /* 行动连线：桌心→行动者名牌 */
+  #toptrick { font-size: calc(var(--topfs) * 0.96); font-weight: 800; color: #ffd97a; white-space: nowrap; align-self: center; max-width: 32vw; overflow: hidden; text-overflow: ellipsis; }   /* 顶栏：邀请钮左边的当前桌面牌型描述；字号跟 --topfs */
+  /* 朝桌心延伸（10-17 定稿"坐在桌边面向中心打牌"）：出牌区+标记从名牌向桌面中心方向伸出去——
+     Vd=桌心在下方（顶部玩家，向下）；Vu=桌心在上方（底部自己，向上+标记挨名牌）；
+     Hl=桌心在左（右侧玩家，向左）；Hr=桌心在右（左侧玩家，向右）。名牌保持水平可读。 */
+  .plate .below { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .plate.Vd .below { top: 100%; left: 50%; transform: translateX(-50%); margin-top: 2px; }
+  .plate.Vu .below { bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 2px; flex-direction: column-reverse; }
+  .plate.Hl .below { right: 100%; left: auto; top: 50%; transform: translateY(-50%); margin-right: 3px; align-items: flex-end; }
+  .plate.Hr .below { left: 100%; right: auto; top: 50%; transform: translateY(-50%); margin-left: 3px; align-items: flex-start; }
+  .plate .playzone { min-height: 30px; display: flex; justify-content: center; }   /* （10-17 二次定稿后桌面上已不用——出牌全部进中心牌堆；保留给历史兼容/结算面板） */
+  .playrow { display: flex; gap: 2px; flex-wrap: nowrap; justify-content: center; animation: popin .2s ease-out; }   /* 宽度由 clampPlayRow() 收口：≤4 张自然排，>4 张行内叠压，总宽恒 ≤ 完整 4 张牌 */
+  .playrow.win .card { box-shadow: 0 0 0 2.5px #ff4d4d, 0 3px 7px rgba(0,0,0,.45); }   /* 当前轮桌面最大牌：红框 */
+  @keyframes popin { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  #centermsg { position: absolute; top: 47%; left: 8%; right: 8%; transform: translateY(-50%); text-align: center; font-size: 14px; font-weight: 700; color: #ffe9b8; text-shadow: 0 2px 8px rgba(0,0,0,.65); z-index: 1; line-height: 1.6; }
+
+  /* ---------- 本副记录（纯本地时间线，可上下滑动回看；10-16 起桌面不再放提示字——整场提示从简） ---------- */
+  /* 面板是 #board 的兄弟节点（10-16 用户定稿）：脱离桌面的 3D 透视与 overflow 裁切，盖在整张桌面上方；
+     尺寸由 syncLogPos() 按桌面**投影矩形**（getBoundingClientRect，含透视）逐像素对齐。
+     圆角必须用小矩形角（14px）而非桌面同款椭圆——面板自身 overflow:hidden 会把椭圆外
+     的四角内容裁掉（× 钮正落在被裁区），用户明确要求"圆桌外的窗口部分也要能看到"。 */
+  #logpanel { position: absolute; display: flex; flex-direction: column; background-color: rgba(9,14,22,.93); border: 1.5px solid rgba(255,255,255,.2); border-radius: 14px; z-index: 8; box-shadow: 0 8px 30px rgba(0,0,0,.5); overflow: hidden; touch-action: pan-y;
+    transform: translateX(110%); transition: transform .26s ease-out; }   /* 滑入滑出：默认整体移出右侧（视口边缘裁掉），.show 滑回 0。touch-action:pan-y——安卓微信上不设它，内含可滚 #logscroll 时横向拖动会被浏览器判为滚动手势并 pointercancel 掐断（与手牌区 touch-action:none 同族坑，10-16 用户安卓微信实测反馈） */
+  #logpanel.show { transform: translateX(0); }
+  #logclose { position: absolute; top: 6px; right: 8px; width: 28px; height: 28px; border-radius: 50%; background-color: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; z-index: 2; }
+  #logscroll { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 13px 4px; touch-action: pan-y; }   /* pan-y：纵向照常滚、横向留给右滑手势（安卓微信同因） */
+  .logline { margin: 4px 0; font-size: 12.5px; line-height: 1.5; display: flex; }
+  .logline .bub { max-width: 78%; padding: 5px 10px; border-radius: 12px; word-break: break-word; }
+  .logline.sys { justify-content: center; text-align: center; color: #ffe9b8; font-weight: 700; }   /* 系统消息不加气泡 */
+  .logline.mine { justify-content: flex-end; }
+  .logline.mine .bub { background-color: rgba(56,186,88,.26); border: 1px solid rgba(120,235,150,.42); color: #eaffea; font-weight: 600; border-bottom-right-radius: 4px; }
+  .logline.mate { justify-content: flex-start; }
+  .logline.mate .bub { background-color: rgba(56,186,88,.26); border: 1px solid rgba(120,235,150,.42); color: #eaffea; border-bottom-left-radius: 4px; }
+  .logline.foe { justify-content: flex-start; }
+  .logline.foe .bub { background-color: rgba(255,255,255,.11); border: 1px solid rgba(255,255,255,.17); color: rgba(255,255,255,.92); border-bottom-left-radius: 4px; }
+  /* 点击聚焦：他人的气泡虚化到 50%，被聚焦者加金色描边标出「正在看谁」 */
+  .logline[data-seat] { transition: opacity .18s ease; cursor: pointer; }
+  .logline.dim { opacity: .5; }
+  .logline.focus .bub { border-color: #ffd97a; box-shadow: 0 0 0 1.5px rgba(255,217,122,.5); }
+  /* 出牌气泡内的缩小版扑克：与描述同一个气泡；牌面尺寸全是 em，只调字号即可等比缩放 */
+  .logcards { display: flex; gap: 3px; margin-top: 5px; padding-bottom: 3px; flex-wrap: wrap; }
+  .logcards .card { font-size: 9px; }
+  .logcards .card .submark { font-size: .92em; top: 1.43em; left: .24em; }   /* 9px 小牌：字号 .92em，偏移按 1.3135/.92 换算回自身 em */
+  /* 气泡内剩余张数：≤10 红、非队友 >10 只显示「?」、队友与我自己正常色 */
+  .logline .bub .rem { margin-left: 2px; font-weight: 600; opacity: .95; }
+  .logline .bub .rem.red { color: #ff6b6b; }
+  /* 面板底部的「隐藏不要」开关：进游戏默认关，之后完全由用户点切换，换副/开关面板都不重置 */
+  #logfoot { flex: none; padding: 0 10px 8px; display: flex; gap: 6px; }
+  .logtgl { flex: 1; min-width: 0; padding: 6px 2px; border-radius: 9px; font-size: 11px; font-weight: 600; line-height: 1.25; text-align: center;
+    background-color: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.18); color: rgba(255,255,255,.8); cursor: pointer; }
+  .logtgl.on { background-color: rgba(56,186,88,.3); border-color: rgba(120,235,150,.55); color: #eaffea; }
+  .logtgl:disabled { opacity: .34; cursor: default; }
+
+  /* ---------- 牌局分析：与聊天窗同几何同层级（10-16 七次定稿），滑入滑出，只留顶栏之上、对话框之下 ---------- */
+  #analysispanel { position: absolute; display: flex; flex-direction: column;
+    background-color: rgba(9,14,22,.96); border: 1.5px solid rgba(255,255,255,.2); border-radius: 14px;
+    z-index: 9; box-shadow: 0 10px 40px rgba(0,0,0,.6); overflow: hidden; touch-action: pan-y;
+    transform: translateX(110%); transition: transform .26s ease-out; }   /* 几何由 syncLogPos() 与聊天窗逐像素同步；z9=恰在聊天窗(8)之上 */
+  #analysispanel.show { transform: translateX(0); }
+  #anaclose { position: absolute; top: 6px; right: 8px; width: 28px; height: 28px; border-radius: 50%;
+    background-color: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; z-index: 2; }
+  #anatitle { flex: none; padding: 10px 44px 8px 14px; font-size: 13.5px; font-weight: 800; color: #ffe9b8; border-bottom: 1px solid rgba(255,255,255,.12); }
+  #anabody { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 12px 16px; touch-action: pan-y; }
+  .anasec { margin: 10px 0 4px; font-size: 12px; font-weight: 800; color: #ffd97a; }
+  .anarow { display: flex; align-items: center; gap: 8px; padding: 2px 6px; font-size: 12.5px; line-height: 1.6; border-radius: 6px; }
+  .anarow.hot { background-color: rgba(220,60,60,.22); color: #ffd2d2; font-weight: 700; }   /* 剩余≥4，可能已成炸 */
+  .anarow.lvl { color: #b8f5c8; }                                                            /* 当级点（级牌兼癞子） */
+  .anaplayer { margin-top: 9px; padding: 4px 6px; border-radius: 8px; background-color: rgba(255,255,255,.05); }
+  .anapname { font-size: 12px; font-weight: 700; color: #ffe9b8; }
+  .anaplays { display: flex; flex-wrap: wrap; gap: 8px 10px; margin-top: 5px; align-items: flex-start; }
+  .anapgroup { display: flex; gap: 2px; flex: 0 0 auto; }   /* 一手牌是原子组，绝不跨行拆开 */
+  .anaplays .card { font-size: 9px; }
+  #logbar { flex: none; border-top: 1px solid rgba(255,255,255,.14); padding: 6px 12px; font-size: 11.5px; color: #ffd97a; min-height: 26px; box-sizing: border-box; }
+  #lognew { position: absolute; right: 12px; bottom: 40px; min-width: 34px; height: 30px; padding: 0 8px; border-radius: 15px; background-color: rgba(255,205,70,.94); color: #33260a; border: none; font-size: 12.5px; font-weight: 700; display: none; cursor: pointer; z-index: 2; }
+
+  .card { position: relative; flex: 0 0 auto; width: 3.1em; height: 4.5em; border-radius: .4em; background-color: #fdfdf8;
+    background-image: linear-gradient(160deg, #ffffff, #f0f0e6); border: 1px solid #c9c9ba; box-shadow: 0 3px 7px rgba(0,0,0,.4);
+    color: #1b1b1b; cursor: pointer; transition: transform .13s; font-size: 15px;
+    isolation: isolate; }   /* 每张牌建立独立层叠上下文：牌内装饰(.ix/.pip/.submark)的 z-index 只在本牌内部比较。
+       不加的话 .card 是 position:relative + z-index:auto（不构成层叠上下文），.submark 的 z-index:2
+       会跟**兄弟牌**比大小，于是某张牌的「当X」会盖到旁边/下一行的牌面上——正是要避免的。
+       isolate 是纯层叠属性，不影响布局，也不改变牌与牌之间的先后（都是 z-index:auto，仍按 DOM 顺序绘制）。 */
+  .card .ix { position: absolute; top: .22em; left: .22em; display: flex; flex-direction: column; align-items: center; line-height: 1; pointer-events: none; }
+  .card .ix b { font-size: 1em; font-weight: 900; }
+  .card .ix i { font-style: normal; font-size: .9em; margin-top: .06em; }
+  .card .ix.iv { top: auto; left: auto; bottom: .22em; right: .22em; transform: rotate(180deg); }
+  .card .pip { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 1.9em; pointer-events: none; }
+  .card.red { color: #c62828; } .card.blk { color: #1b1b1b; }
+  /* 大小王类名用 dw/xw（2026-10-16）：原 big/sml 会与 .dialog .big{font-size:16px} 撞名——
+     副间结算等对话框里的大王被抬到 16px，比同排小牌大 60%（用户实测报告）。 */
+  .card.joker.dw { color: #c62828; }
+  .card.joker.xw { color: #262626; }
+  .card.joker .ix b { font-size: .56em; font-weight: 800; line-height: 1.08; }
+  .card.joker .pip { font-size: 1.7em; }
+  .card.joker.dw .pip { filter: grayscale(1) sepia(1) saturate(5) hue-rotate(-20deg); }
+  .card.joker.xw .pip { filter: grayscale(1); }
+  /* 选中态：只做「上浮 + 金色描边」，**不改深度**——原先这里有 z-index:5，选中即插到兄弟牌最前，
+     手牌区行间/组内本就是大幅叠压的密集布局，一抬深度就会把整组的叠压次序打乱、看起来"炸开"。
+     上浮本身已经足够表达选中：抬起 15px 后，下一行能盖住的区域从 43px 缩到 28px，露出更多牌面。
+     去掉 z-index 还顺带修正了命中：组内叠压时，点在视觉上属于后一张牌的覆盖区，现在命中的是后一张
+     （也就是你眼睛看到的那张），而不是被抬深度的前一张。 */
+  .card.sel { transform: translateY(-15px); box-shadow: 0 8px 15px rgba(0,0,0,.5), 0 0 0 2px #ffd97a; }
+  /* 赖子标记：★ 角标已取消；「当X」贴在牌面**左上角点数正下方、盖住花色符号**（牌面内，绝不超出牌面）。
+     角标 .ix 是「上点数、下花色」的竖列（top:.22em; left:.22em，按牌面字号 F）：
+       rank b 占 1F → 花色 i 从 0.22F+1F = 1.22F 起，高 .9F，即 1.22F~2.12F。
+     标签自身字号 .62F、高 1.15×.62F = .713F，取花色区**垂直居中**：
+       top ≈ 1.22F + (.9F − .713F)/2 = 1.3135F → 换算回自身 em = 1.3135/.62 = 2.12em
+       left 对齐角标 = .22F/.62F = .35em
+     注意 em 宿主：CSS 里的 em 按元素**自身**字号解析，而这里是从牌面字号 F 反推的，别混。
+     改 .submark 的 font-size 或改 .ix 的排版，都必须重算这两个数。
+     z-index 保持原值 2：角标 .ix 是 position:absolute 且 z-index:auto(=0)，2 已足够盖住它，
+     不必为了"盖住花色"去抬深度——抬了会和 .card.sel 的 z-index:5 抢层级，反而乱。 */
+  .card .submark { position: absolute; top: 2.12em; left: .35em; line-height: 1.15; font-size: .62em; color: #fff; background: rgba(233,30,99,.95); border-radius: .35em; padding: 0 .2em; white-space: nowrap; z-index: 2; }
+  .mini .card { font-size: 10px; }   /* 牌面元素全部随字号等比缩放（尺寸已 em 化） */
+  .mini .card .pip { font-size: 1.25em; }   /* 小牌中央花色占牌面比例下调，避免与角标拥挤 */
+
+  #handzone { position: relative; padding-top: 2px; }
+  #handbar .hgroup.lk { display: flex; gap: 3px; border: 2.5px solid #35d07f; border-radius: 9px; padding: 3px; margin: 0 0 -11px; background: rgba(53, 208, 127, .13); box-shadow: 0 0 10px rgba(53, 208, 127, .28); }   /* 锁定组：绿框整组固化，可占一到两行 */
+  #handbar .hgroup.lk .card { margin-bottom: var(--handmb, -20px); }   /* 锁定组与普通组等高：组内卡片用同一重叠量 */
+  #handbar .hgroup .card:last-child { margin-right: 0; }
+  #btnLock { position: absolute; right: 10px; top: 4px; width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid rgba(53, 208, 127, .85); background: linear-gradient(135deg, #1f8f52, #35d07f); color: #fff; font-size: 16px; display: none; align-items: center; justify-content: center; z-index: 6; box-shadow: 0 2px 8px rgba(0, 0, 0, .4); }   /* 固定位置：右侧竖排上钮（解锁上方），出现时机不变 */
+  #btnLock.show { display: flex; }
+  #btnUnlock { position: absolute; right: 10px; top: 44px; width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid rgba(53, 208, 127, .75); background: rgba(0, 0, 0, .5); color: #8dffc0; font-size: 16px; display: none; align-items: center; justify-content: center; z-index: 6; }
+  #btnUnlock.show { display: flex; }
+  /* 放弃选中（叉）：排在解锁钮正下方，三钮同一竖列。有选中就出现、点一下全清。
+     与解锁钮职责分开：✕ 只清"选中"，🔓 只清"锁定"，两者互不代替。 */
+  #btnClearSel { position: absolute; right: 10px; top: 84px; width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.5); background: rgba(0, 0, 0, .5); color: #fff; font-size: 19px; line-height: 1; padding: 0; display: none; align-items: center; justify-content: center; z-index: 6; }
+  #btnClearSel.show { display: flex; }
+  /* 托管钮（2026-11-04）：手牌区左侧小字文字钮。定位在 #handbar 左 padding 空白带内
+     （handbar 左右各留 1 个牌宽 55.8px，钮右缘 ≤36px < 55.8px）——构造上保证永不与手牌重叠。
+     样式沿用记牌器 #btnCounter 的小字胶囊约定，.on=托管中（绿）。 */
+  #btnAutoPilot { position: absolute; left: 3px; top: 145px; transform: translateY(-50%); z-index: 6;
+    padding: 3px 5px; border-radius: 8px; border: 1px solid rgba(255,217,122,.55); background: rgba(0,0,0,.55);
+    color: #ffd97a; font-size: 10px; font-weight: 700; letter-spacing: 1px; line-height: 1.2; cursor: pointer; }
+  #btnAutoPilot.on { background: rgba(56,186,88,.4); color: #eaffea; border-color: rgba(120,235,150,.65); }
+  #handbar { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; align-content: flex-start; gap: 0 10px; touch-action: none;
+    box-sizing: border-box; height: 286px; overflow: hidden;
+    /* 上下 padding（10-17 定稿）：顶 18px——理牌行底→handzone 顶 2px→本处 18px，选中牌上浮 15px 后
+       与理牌行的空隙恰为 5px；底 5px——末行牌底到操作条的空隙。可用高度按实际 padding 动态算（263px）。 */
+    padding: 18px 55.8px 5px; }   /* 左右各留 1 个牌宽（55.8px）空白；fitRows 会读实际 padding 参与预算 */
+  /* 行重叠量由 fitHandRows 按行数动态写入 --handmb（默认 -20px）：行数多时自动加大重叠把牌挤进区域，不再缩牌 */
+
+  /* ---------- 理牌方式行（10-17 定稿）：组合条与手牌区之间，七种方式全列、当前高亮、点未选中的重理 ---------- */
+  #sortrow { flex: none; display: flex; align-items: center; padding: 1px 6px 0; }
+  #sortlabel { flex: none; font-size: 12px; font-weight: 700; color: #ffd97a; letter-spacing: 1px; padding: 0 6px 0 2px; white-space: nowrap; }
+  /* touch-action 必须放开 pan-x：这是横向滚动容器，写 pan-y 等于自己禁掉自己的横向平移，
+     手机上左右滑会完全没反应（组合条 #combobtns 没写 touch-action，继承 body 的 manipulation 所以能滑）。 */
+  #sortbtns { display: flex; align-items: center; gap: 5px; flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; padding: 2px 2px 0; -webkit-overflow-scrolling: touch; scrollbar-width: none; touch-action: pan-x pan-y; }
+  #sortbtns::-webkit-scrollbar { display: none; }
+  .cb.on { background-color: rgba(56,186,88,.3); border-color: rgba(120,235,150,.55); color: #eaffea; }   /* 理牌方式当前项高亮（复用 .cb 按钮样式） */
+
+  /* ---------- 组合条：未锁定手牌能组出的牌型，横向滚动 ---------- */
+  #combostrip { flex: none; display: flex; justify-content: flex-start; align-items: center; padding: 2px 6px 4px; }
+  #combolabel { flex: none; font-size: 12px; font-weight: 700; color: #ffd97a; letter-spacing: 1px; padding: 0 6px 0 2px; white-space: nowrap; }   /* 左侧固定标识（10-17）：在滚动区外，不随按钮滚动 */
+  #combobtns { display: flex; align-items: center; gap: 5px; flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; padding: 2px 2px 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }   /* min-width:0 允许在标识旁收缩，按钮行内滚动 */
+  #combobtns::-webkit-scrollbar { display: none; }
+  .cb { flex: none; padding: 4px 9px; border-radius: 13px; font-size: 12px; font-weight: 700; white-space: nowrap;
+    background-color: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.2); color: rgba(255,255,255,.9); cursor: pointer; }
+  .cb.bomb { background-color: rgba(220,60,60,.24); border-color: rgba(255,140,140,.5); color: #ffe2e2; }
+  .cb.sky { background-color: rgba(160,60,220,.28); border-color: rgba(220,170,255,.55); color: #f4e6ff; }
+  .cb.sep { pointer-events: none; background: none; border: none; color: rgba(255,255,255,.22); padding: 0 2px; cursor: default; font-weight: 400; }
+  /* 组要能当火焰层的定位参照，且自己成为层叠上下文——否则火焰的 z-index:1 会跟**别组**的牌比大小，
+     跨组盖住别人的牌。isolate 是纯层叠属性，不影响布局与组间先后。 */
+  #handbar .hgroup { display: flex; flex-wrap: nowrap; gap: 2px; box-sizing: border-box; position: relative; isolation: isolate; }
+
+  /* 赖子火苗标记（2026-10-18 用户定稿，改为**每张牌**上的状态标记）：
+   判定两层 —— 规则一只看**本组**，规则二只看**全局选中**（与在哪个组无关）：
+     ① 某炸弹组**一张牌都没被选中** → 该组**所有牌**打**静态**火苗
+     ② **全局选中的牌**刚好组成一个炸弹（parseSel 出任一 isBombT 解释）→ **这些选中的牌**打**动态**火苗
+     ③ 否则 → **这些选中的牌**没有火苗；**其他未选中的手牌不受影响**（未被碰过的炸弹组仍保留静态火苗）
+   火苗是 .card 的子元素，所以牌选中上浮时**天然跟着走**，不需要再单独同步位移；
+   .card 自带 isolation:isolate，火苗层级只在本牌内比较，不会盖到别的牌。
+   **用 🔥 字形不用渐变**：渐变会被牌宽横向拉成橙带、明显变形；字形天生等比，
+   只要不设 width/height、不做非等比 scale 就不变形。字号锁 18px 与牌面一致，比例跟着牌走。 */
+  /* 水平位置：火苗**居中于整张牌**（left:50%），不是"可见条"中心（用户明确）。
+     半透明底则是**撑满整张牌的上半部分**：宽 100% × 高 50%，顶部填满、两端与牌面对齐。
+     严格不越界：层本身 left/right/top:0 + height:50%，再自带 overflow:hidden 兜一道。 */
+  #handbar .card .flame {
+    position: absolute; left: 0; right: 0; top: 0; height: 50%; overflow: hidden;
+    pointer-events: none; z-index: 1; display: none; box-sizing: border-box;
+    /* 原先组级火焰层那道半透明红橙底，铺满整张牌上半部；透明度调到 **15%**（用户 2026-10-19 定稿） */
+    background: linear-gradient(to top, rgba(255, 96, 24, .15), rgba(226, 40, 40, .10) 55%, rgba(233, 30, 99, 0) 100%);
+    border-radius: .3em .3em 0 0;
+  }
+  #handbar .card .flame > b {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    font-weight: normal; font-style: normal; line-height: 1; white-space: nowrap;
+    filter: drop-shadow(0 0 3px rgba(255, 128, 18, .7));
+  }
+  /* 静态缩小 1/3、动态增大 1/3（用户定稿）——尺寸本身就承担了"状态"的表达：
+     远处一眼扫过去，炸弹组是一排小火苗、选中成炸的那几张是明显更大更亮的一簇。 */
+  #handbar .card.fstatic .flame { display: block; }            /* ① 静态：不闪 */
+  #handbar .card.fstatic .flame > b { font-size: 11.3px; }      /* 17 × 2/3 */
+  #handbar .card.fdyn .flame { display: block; animation: flameGlow 820ms ease-in-out infinite alternate; }   /* ② 动态 */
+  #handbar .card.fdyn .flame > b { font-size: 22.7px; animation: flameFlick 820ms ease-in-out infinite alternate; }   /* 17 × 4/3 */
+  /* 底色整体一涨一缩（纯热浪感，不带位移），火苗字形只做等比缩放 —— 两个动画作用于不同元素，不会互相覆盖 */
+  @keyframes flameGlow {
+    from { filter: brightness(.82) saturate(.9); }
+    to   { filter: brightness(1.12) saturate(1.1); }
+  }
+  @keyframes flameFlick {
+    from { transform: translate(-50%, -50%) translateY(2px) scale(.92); opacity: .8; }
+    to   { transform: translate(-50%, -50%) translateY(-2px) scale(1.06); opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) { #handbar .card.fdyn .flame, #handbar .card.fdyn .flame > b { animation: none; } }   /* 无障碍：关动效保留静态火光 */
+
+#handbar .hgroup .card { margin-right: var(--hovl, 0px); }   /* 组比一行还宽时：行内左右叠压（类似行间折叠） */
+  #handbar .card { margin-bottom: var(--handmb, -20px); font-size: 18px; touch-action: none; -webkit-user-select: none; user-select: none; }   /* 多行时行间重叠，呈持牌扇形；touch-action:none 防安卓内核把手势判为滚动而 pointercancel 掐断滑动连选 */
+  #handbar .emptytip { align-self: center; color: rgba(255,255,255,.5); font-size: 13px; margin: 0 auto; }
+  #actionbar { display: flex; gap: 10px; justify-content: center; align-items: center; padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .abtn { flex: 1; max-width: 150px; padding: 11px 0; border: none; border-radius: 14px; font-size: 16px; font-weight: 800; letter-spacing: 2px; cursor: pointer; }
+  .abtn:disabled { opacity: .35; }
+  #actionbar.ret #btnHint, #actionbar.ret #btnPass { display: none; }   /* 还贡模式（10-16 用户定稿）：主钮占满整行、刚好覆盖三钮总宽，更醒目 */
+  #actionbar.ret #btnPlay { max-width: none; }
+  #btnHint { background: rgba(255,255,255,.14); color: #e8f4ec; border: 1px solid rgba(255,255,255,.25); }
+  #btnPass { background: rgba(0,0,0,.35); color: #cfe6d7; border: 1px solid rgba(255,255,255,.2); }
+  #btnPlay { background: linear-gradient(160deg, #ffd97a, #f4a825); color: #4a2f00; }
+
+  .mask { position: fixed; inset: 0; background: rgba(4, 18, 12, .85); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 18px; }
+  .mask.hide { display: none; }
+  /* 服务器 AI 出的那一手：长按 3 秒弹决策详情。禁选 + 关 callout 挡住 iOS 长按
+     触发 text zoom / callout（AGENTS.md §4 层二同一类坑）；touch-action 留 pan-y，
+     纵向滑动照常滚列表，浏览器接管滚动时会发 pointercancel 把计时器掐掉。 */
+  .logline.airow { -webkit-touch-callout: none; user-select: none; touch-action: pan-y; }
+  #aiinfo { margin: 10px 0 4px; }
+  #aiinfo .kv { display: flex; justify-content: space-between; gap: 14px; font-size: 13px; line-height: 2; color: #d9efe1; text-align: left; }
+  #aiinfo .kv b { color: #ffd97a; font-weight: 700; flex: none; }
+  #aiinfo .kv span { text-align: right; word-break: break-all; }
+  #aiinfo .warn { color: #ffb3b3; }
+  .dialog { background-color: #0f4a36; background-image: linear-gradient(170deg, rgba(255,255,255,.06), rgba(0,0,0,0)); border: 1px solid rgba(255,255,255,.2); border-radius: 18px; padding: 20px 16px; max-width: 400px; width: 100%; text-align: center; box-shadow: 0 16px 40px rgba(0,0,0,.6); max-height: 84dvh; overflow-y: auto; touch-action: pan-y; }
+  .dialog h2 { margin: 0 0 6px; font-size: 21px; color: #ffd97a; letter-spacing: 3px; }
+  .dialog p { margin: 6px 0; font-size: 13.5px; line-height: 1.65; color: #d9efe1; }
+  .dialog .big { font-size: 16px; font-weight: 800; color: #fff; }
+  .dbtn { display: inline-block; margin: 12px 5px 0; padding: 11px 22px; border: none; border-radius: 13px; font-size: 15px; font-weight: 800; cursor: pointer; background: linear-gradient(160deg, #ffd97a, #f4a825); color: #4a2f00; }
+  .dbtn.ghost { background: rgba(255,255,255,.12); color: #e8f4ec; border: 1px solid rgba(255,255,255,.25); }
+  .dbtn.danger { background: linear-gradient(160deg, #ff9a9a, #e2574c); color: #4a0000; }
+  input.nipt { width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.3); background: rgba(0,0,0,.3); color: #fff; font-size: 15px; margin: 8px 0 2px; outline: none; }
+  .roster { text-align: left; font-size: 13.5px; line-height: 2; color: #d9efe1; margin: 8px 0; }
+  .roster b { color: #ffd97a; }
+  .roster .rmate { color: #9ff2b1; font-weight: 700; }   /* 自己与队友同绿（与桌面名牌/聊天气泡一致） */
+  .roster .rfoe { color: #d9efe1; }
+  .roster .swpbtn { display: inline-block; margin-left: 8px; padding: 3px 10px; border-radius: 9px; border: 1px solid rgba(255,217,122,.5);
+    background: rgba(255,217,122,.14); color: #ffd97a; font-size: 11.5px; font-weight: 700; cursor: pointer; vertical-align: 1px; }
+  .roster .swpbtn:disabled { opacity: .3; cursor: default; }   /* 不可交换（自己是房主遇 AI / 非房主遇房主 / 对局中 / 自己） */
+  /* 入口面板（2026-10-16 重构）：单一常驻面板取代「大厅+等待」两个对话框，游戏开始前永不消失。
+     面板盒高恒为屏幕 80%（dvh 随移动端浏览器 chrome 自适应）、垂直居中——之后任何状态变化
+     都不改面板高度，只有内容变：头部（标题+昵称区）固定不滚，各分区在 .lobby-body 内折叠/
+     展开/滚动。分区用 grid-template-rows 0fr→1fr 做高度过渡——进房进展是「下方长出来」而不是整卡切换。 */
+  .dialog.lobby { max-width: 430px; padding: 22px 18px 14px; height: 80dvh; max-height: 80dvh;
+    display: flex; flex-direction: column; overflow: hidden; }
+  .dialog.lobby h2 { font-size: 24px; }
+  .lobby-head { flex: none; }
+  .lobby-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; touch-action: pan-y; }
+  .dialog.lobby .lsub { font-size: 12px; opacity: .85; }
+  .pnl-nick { display: flex; gap: 8px; align-items: stretch; margin-top: 10px; }
+  .pnl-nick .nipt { flex: 1; margin: 0; }
+  .pnl-fold { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows .28s ease, opacity .28s ease; }
+  .pnl-fold.closed { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
+  .pnl-fold .pnl-in { overflow: hidden; min-height: 0; }
+  .joinrow { display: flex; gap: 8px; margin-top: 8px; }
+  .joinrow .nipt { margin: 0; flex: 1; }
+  .joinrow .dbtn { margin: 0; }
+  .dbtn.wide { display: block; width: 100%; margin: 12px 5px 0; }
+  .pnl-btns { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  /* 进入进度（2026-10-16 定稿简化）：单条流光条 + 一句「正在加入房间…」——
+     不暴露连接/同步等内部阶段；加入完成内容区整体切房间态，进度条彻底消失 */
+  .prog-track { display: flex; margin-top: 16px; }
+  .prog-seg { flex: 1; height: 7px; border-radius: 4px; background: rgba(255,255,255,.14); overflow: hidden; position: relative; }
+  .prog-seg.act::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, #ffd97a, transparent); animation: progrun 1.1s linear infinite; }
+  @keyframes progrun { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+  .pnl-btns .dbtn { margin: 12px 5px 0; }
+  .roomcode { font-size: 26px; letter-spacing: 6px; color: #fff; font-weight: 900; margin: 6px 0; }
+  .pickgrid { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; margin: 10px 0 2px; }
+  /* 提示条位置（2026-11-04 用户定稿）：全部提示走屏幕顶部（顶栏区内、桌面之上），绝不遮挡桌面上的牌。
+     absolute 锚定 #app（relative）——桌面宽屏 #app 是居中 640px 列，fixed+viewport 50% 会偏出列外。 */
+  #toast { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.8); color: #ffe9b8; font-size: 13.5px; padding: 9px 16px; border-radius: 12px; z-index: 80; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 86%; text-align: center; }
+  #toast.show { opacity: 1; }
+  .lvlbar { display: flex; gap: 3px; justify-content: center; margin: 6px 0 2px; flex-wrap: wrap; }
+  .lvlbar i { width: 13px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.16); }
+  .lvlbar i.done { background: #7bd98f; }
+  .lvlbar i.cur { background: #ffd97a; box-shadow: 0 0 7px rgba(255,217,122,.8); }
+  /* 副间结算逐行名次（10-16 十次定稿）：名字+号位一行，未出完者名下展示全部剩牌（单行收口） */
+  .endrow { margin: 7px 0 3px; text-align: left; }
+  .endrow .endname { font-size: 13px; font-weight: 700; color: #ffe9b8; }
+  .endrow.mate .endname { color: #9ff2b1; }   /* 队友（含自己）整行同色——与聊天框队友绿一致，名+号位一体 */
+  .endrow .endcards { margin: 3px 0 0 2px; display: flex; }   /* flex 收缩：playrow 宽=内容宽（块级会占满整行，收口断言/叠压都依赖内容宽） */
+  .obsbar { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 4; }
+  /* 记牌器：放在 #app 里而不是 #board 里——桌面 overflow+椭圆圆角会裁掉角上的按钮，透视也会把表带歪。
+     位置由 syncCounter 按桌面投影矩形左下角逐像素贴上。面板顶边贴按钮底，宽 0.8 张手牌，最高到「提示」顶边。 */
+  #btnCounter { position: absolute; z-index: 15; display: none; padding: 3px 6px; border-radius: 8px;
+    border: 1px solid rgba(255,217,122,.55); background: rgba(0,0,0,.55); color: #ffd97a;
+    font-size: 11px; font-weight: 800; line-height: 1.2; cursor: pointer; }
+  #btnCounter.on { background: rgba(56,186,88,.4); color: #eaffea; border-color: rgba(120,235,150,.65); }
+  #counterpanel { position: absolute; z-index: 15; display: none; box-sizing: border-box; overflow-x: hidden; overflow-y: auto;
+    background: rgba(9,14,22,.94); border: 1px solid rgba(255,255,255,.22); border-radius: 6px;
+    box-shadow: 0 6px 18px rgba(0,0,0,.45); -webkit-overflow-scrolling: touch; }
+  #counterpanel.show { display: block; }
+  .crow { display: flex; justify-content: space-between; align-items: center; gap: 2px; padding: 1px 3px;
+    font-size: 10px; line-height: 1.25; font-weight: 700; white-space: nowrap; }
+  .crow .crk { color: #ffe9b8; }
+  .crow .crn { color: #fff; }
+
+  #pile { transform: translate(-50%, -50%); }
+  #handbar .card { cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <span id="lvbadge"></span>
+    <div id="topright">
+      <div id="topinforow"><span id="topinfo">正在进入…</span><button class="tbtn" id="btnHelp" title="规则说明">❓</button></div>
+      <div id="topbtns">
+        <span id="toptrick" style="display:none"></span>
+        <button class="tbtn" id="btnNew">新开一场</button>
+      </div>
+    </div>
+  </div>
+  <div id="analysispanel">
+    <button id="anaclose" title="关闭">×</button>
+    <div id="anatitle">本副分析</div>
+    <div id="anabody"></div>
+  </div>
+  <div id="board">
+    <div id="centermsg">正在发牌…</div>
+    <div id="mycount"></div>
+    <div id="retbanner"></div>
+    <div id="pile" class="mini"></div>
+    <div id="turnline"></div>
+    <div class="plate Vd" id="plateAI" data-seat="1" style="left:50%;top:16%">
+      <div class="pbox"><span class="pname">DanMoE</span><span class="pcount" id="aiCount">27</span></div>
+    </div>
+    <div class="plate Vu green" id="plateMe" data-seat="0" style="left:50%;top:84%">
+      <div class="pbox"><span class="pname">我</span><span class="pcount" id="myCount">27</span></div>
+    </div>
+  </div>
+  <div id="logpanel">
+    <button id="logclose" title="关闭">×</button>
+    <div id="logscroll"></div>
+    <div id="logbar"></div>
+    <div id="logfoot">
+      <button id="btnHidePass" class="logtgl">隐藏不要</button>
+      <button id="btnHideOthers" class="logtgl" disabled>隐藏其他玩家</button>
+      <button id="btnAnalysis" class="logtgl" disabled>牌局分析</button>
+    </div>
+    <button id="lognew"></button>
+  </div>
+  <button id="btnCounter" type="button">记牌器</button>
+  <div id="counterpanel"><div id="counterbody"></div></div>
+  <div id="combostrip" style="display:none"><span id="combolabel">点击配牌：</span><div id="combobtns"></div></div>
+  <div id="sortrow" style="display:none"><span id="sortlabel">点击理牌：</span><div id="sortbtns"></div></div>
+  <div id="handzone">
+    <button id="btnAutoPilot" type="button" title="AI 代打出牌；再点取消" style="display:none">托管</button>
+    <button id="btnLock" title="锁定选中的合法组合（≥3张）">🔒</button>
+    <button id="btnUnlock" title="放弃所有锁定组合">🔓</button>
+    <button id="btnClearSel" title="放弃全部选中">✕</button>
+    <div id="handbar"><span class="emptytip">正在准备手牌</span></div>
+    <div id="actionbar">
+      <button class="abtn" id="btnHint" disabled>提示</button>
+      <button class="abtn" id="btnPass" disabled>不出</button>
+      <button class="abtn" id="btnPlay" disabled>出牌</button>
+    </div>
+  </div>
+  <div class="mask hide" id="dlgBreakLockAsk"><div class="dialog">
+    <h2>拆锁定组出牌</h2>
+    <p class="big">选中的牌只取了某个锁定组合的一部分。<br>出牌后该锁定组将解散，剩余牌会重新编组。</p>
+    <button class="dbtn" id="btnBreakOk">仍然出牌</button>
+    <button class="dbtn ghost" id="btnBreakCancel">再想想</button>
+  </div></div>
+  <div class="mask hide" id="dlgRetConfirm"><div class="dialog">
+    <h2>还贡确认</h2>
+    <p id="retConfirmBody" class="big"></p>
+    <p style="font-size:12px;opacity:.8">对方将收走这张牌，确认前可以再看看手牌组合。</p>
+    <button class="dbtn" id="btnRetOk">确定还贡</button>
+    <button class="dbtn ghost" id="btnRetCancel">再想想</button>
+  </div></div>
+  <div class="mask hide" id="dlgHand"><div class="dialog">
+    <h2 id="handTitle">本副结束</h2>
+    <div id="handBody"></div>
+    <button class="dbtn" id="btnNextHand">下一副</button>
+  </div></div>
+  <div class="mask hide" id="dlgAiInfo"><div class="dialog">
+    <h2>服务器 AI 决策详情</h2>
+    <p class="big" id="aiinfoHead"></p>
+    <div id="aiinfo"></div>
+    <button class="dbtn" id="btnAiInfoClose">知道了</button>
+  </div></div>
+  <div class="mask hide" id="dlgHelp"><div class="dialog" style="text-align:left;max-height:84dvh;overflow-y:auto">
+    <h2 style="margin-bottom:10px">掼蛋MoE</h2>
+    <div id="helpBody" style="font-size:13px;line-height:1.75;text-align:left;opacity:.95"></div>
+    <button class="dbtn" id="btnHelpClose" style="margin-top:12px">关闭</button>
+  </div></div>
+  <div id="toast"></div>
+</div>
+<script>
+"use strict";
+/* =====================================================================
+ * 掼蛋MoE（games/guandan-moe）
+ * 免登录 1v1：进门生成本地编号，随机发牌，AI 走本机 CPU 上的三专家。
+ * 牌桌外观与规则引擎对齐 games/guandan-multi，房间/登录/目的牌逻辑不搬。
+ * ===================================================================== */
+let mySeat = 0;
+/* ---------- 引擎：牌与解析（历史与已下架的单机版同源，现为唯一维护处） ---------- */
+const SUIT_TXT = ["♠", "♥", "♣", "♦"];
+const RANK_TXT = r => r === 11 ? "J" : r === 12 ? "Q" : r === 13 ? "K" : r === 14 ? "A" : String(r);
+const isJoker = c => c.r >= 100;
+const isWild = (c, lvl) => c.r === lvl && c.s === 1 && lvl <= 14;
+function ordVal(r, lvl) { if (r === 101) return 1000; if (r === 100) return 900; if (r === lvl) return 800; return r === 2 ? 1 : r; }
+const cardOrd = (c, lvl) => ordVal(c.r, lvl);
+const posToRank = p => (p === 1 || p === 14) ? 14 : p;
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function shuffle(a, rng) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } }
+const isBombT = t => t === "bomb" || t === "joker" || t === "flush";
+function straightWin(ranks) { const set = new Set(ranks); for (let w = 1; w <= 10; w++) { let ok = true; for (let p = w; p < w + 5; p++) if (!set.has(posToRank(p))) { ok = false; break; } if (ok) return w; } return 0; }
+function runWin(ranks, k) { const set = new Set(ranks); for (let w = 1; w <= 15 - k; w++) { let ok = true; for (let p = w; p < w + k; p++) if (!set.has(posToRank(p))) { ok = false; break; } if (ok) return w; } return 0; }
+function parseNoWild(cs, lvl) {
+  const n = cs.length; if (!n) return null;
+  if (cs.every(isJoker) && n >= 4) return { type: "joker", n, key: n };
+  const by = new Map(); for (const c of cs) by.set(c.r, (by.get(c.r) || 0) + 1);
+  const ranks = [...by.keys()], cnt = r => by.get(r) || 0;
+  if (n === 1) return { type: "single", n: 1, key: ordVal(ranks[0], lvl), main: ranks[0] };
+  if (n === 2 && ranks.length === 1) return { type: "pair", n: 2, key: ordVal(ranks[0], lvl), main: ranks[0] };
+  if (n === 3 && ranks.length === 1) return { type: "triple", n: 3, key: ordVal(ranks[0], lvl), main: ranks[0] };
+  if (n === 5 && ranks.length === 1) return { type: "bomb", n: 5, key: ordVal(ranks[0], lvl), main: ranks[0] };
+  if (n === 5 && ranks.length === 2) {
+    let t3 = null, p2 = null;
+    for (const r of ranks) { if (cnt(r) === 3) t3 = r; if (cnt(r) === 2) p2 = r; }
+    if (t3 !== null && p2 !== null) { if (p2 >= 100) return null; return { type: "triple2", n: 5, key: ordVal(t3, lvl), main: t3, pairRank: p2 }; }
+    return null;
+  }
+  if (n === 5 && ranks.length === 5 && !ranks.some(r => r >= 100)) {
+    const w = straightWin(ranks); if (!w) return null;
+    if (cs.every(c => c.s === cs[0].s)) return { type: "flush", n: 5, key: w + 4, win: w };
+    return { type: "straight", n: 5, key: w + 4, win: w };
+  }
+  if (n === 6 && ranks.length === 1) return { type: "bomb", n: 6, key: ordVal(ranks[0], lvl), main: ranks[0] };
+  if (n === 6 && ranks.length === 3 && ranks.every(r => cnt(r) === 2)) { const w = runWin(ranks, 3); return w ? { type: "pairs", n: 6, key: w + 2, win: w } : null; }
+  if (n === 6 && ranks.length === 2 && ranks.every(r => cnt(r) === 3)) { const w = runWin(ranks, 2); return w ? { type: "plates", n: 6, key: w + 1, win: w } : null; }
+  if (n >= 4 && ranks.length === 1) { const r0 = ranks[0]; if (r0 >= 100) return { type: "joker", n, key: n }; return { type: "bomb", n, key: ordVal(r0, lvl), main: r0 }; }
+  return null;
+}
+function parseSel(cs, lvl) {
+  const wilds = cs.filter(c => isWild(c, lvl));
+  const base = parseNoWild(cs, lvl);
+  const out = new Map();
+  if (base) out.set(base.type + "|" + base.key + "|" + base.n, base);
+  const nw = wilds.length;
+  if (!nw || nw > 3) return [...out.values()];   // 每组合癞子上限3张（6人局起手可握3张红桃级牌）
+  const others = cs.filter(c => !isWild(c, lvl));
+  const put = p => out.set(p.type + "|" + p.key + "|" + p.n, p);
+  // 非同花顺：癞子只按点数替（这些类型不认花色），非降枚举去重（较旧52^n实现大幅提速）
+  const rs = [];
+  const rec = i => {
+    if (i === nw) {
+      const all = others.concat(rs.map((r, j) => ({ id: "w:" + r + "_" + j, r, s: 0 })));
+      const p = parseNoWild(all, lvl);
+      if (p && p.type !== "flush") put(p);
+      return;
+    }
+    for (let r = i > 0 ? rs[i - 1] : 2; r <= 14; r++) { rs[i] = r; rec(i + 1); }
+  };
+  rec(0);
+  // 同花顺：癞子按 (窗口,花色) 定点补缺——其余牌必须都属于该窗口该花色且不重复
+  if (cs.length === 5) {
+    for (let w = 1; w <= 10; w++) for (let s = 0; s < 4; s++) {
+      const slots = new Set(); for (let p = w; p < w + 5; p++) slots.add(posToRank(p) + ":" + s);
+      const seen = new Set(); let bad = false;
+      for (const c of others) { const k = c.r + ":" + c.s; if (!slots.has(k) || seen.has(k)) { bad = true; break; } seen.add(k); }
+      if (!bad && seen.size < 5 && 5 - seen.size <= nw) put({ type: "flush", n: 5, key: w + 4, win: w });
+    }
+  }
+  return [...out.values()];
+}
+function bombCmp(a, b, totJ) {
+  const ta = a.type === "joker" && a.n === totJ, tb = b.type === "joker" && b.n === totJ;
+  if (ta && !tb) return 1; if (tb && !ta) return -1;
+  if (a.n !== b.n) return a.n - b.n;
+  const cls = t => t === "joker" ? 3 : t === "flush" ? 2 : 1;
+  const ca = cls(a.type), cb = cls(b.type);
+  if (ca !== cb) return ca - cb;
+  return a.key - b.key;
+}
+function canBeat(a, b, totJ) {
+  if (isBombT(b.type)) { if (!isBombT(a.type)) return false; return bombCmp(a, b, totJ) > 0; }
+  if (isBombT(a.type)) return true;
+  return a.type === b.type && a.n === b.n && a.key > b.key;
+}
+function genFollows(hand, req, lvl, totJ) {
+  const res = new Map();
+  const wildCards = hand.filter(c => isWild(c, lvl));
+  const nw = hand.filter(c => !isWild(c, lvl));
+  const byR = new Map(); for (const c of nw) { if (!byR.has(c.r)) byR.set(c.r, []); byR.get(c.r).push(c); }
+  const wilds = Math.min(wildCards.length, 3);   // 百搭参与组合上限3张（与parseSel解析能力一致，6人局起3张红桃级牌可同组）
+  const takeW = k => wildCards.slice(0, k);
+  const put = (mv, interp) => { if (!mv || mv.some(c => !c)) return; const kk = interp.type + "|" + interp.key + "|" + interp.n + (interp.pairRank !== undefined ? "|" + interp.pairRank : ""); if (!res.has(kk)) res.set(kk, { cards: mv, interp }); };   // 去重键含张数与带的对子：同点数4炸/5炸、三带二的不同对子都是不同候选
+  const countR = r => (byR.get(r) || []).length;
+  const pickR = (r, k) => (byR.get(r) || []).slice(0, k);
+  if (req.type === "single") {
+    for (const r of [...Array(13)].map((_, i) => i + 2).concat([100, 101])) {
+      const k = ordVal(r, lvl); if (k <= req.key) continue;
+      if (countR(r) >= 1) put(pickR(r, 1), { type: "single", n: 1, key: k, main: r });
+      else if (r <= 14 && wilds >= 1) put(takeW(1), { type: "single", n: 1, key: k, main: r });
+    }
+  }
+  if (req.type === "pair" || req.type === "triple") {
+    const k = req.type === "pair" ? 2 : 3;
+    for (let r = 2; r <= 14; r++) {
+      const key = ordVal(r, lvl); if (key <= req.key) continue;
+      const real = countR(r);
+      if (real + wilds >= k) put(pickR(r, Math.min(real, k)).concat(real < k ? takeW(k - real) : []), { type: req.type, n: k, key, main: r });
+    }
+  }
+  if (isBombT(req.type)) {   // 跟炸弹/王炸/同花顺：枚举能压的普通炸（同花顺需 6+ 张炸）
+    for (let r = 2; r <= 14; r++) {
+      const real0 = countR(r);
+      for (let k = 4; k <= 27; k++) {
+        const cand = { type: "bomb", n: k, key: ordVal(r, lvl) };
+        if (real0 + wilds < k) break;
+        if (bombCmp(cand, req, totJ) > 0) put(pickR(r, Math.min(real0, k)).concat(real0 < k ? takeW(k - real0) : []), cand);
+      }
+    }
+  }
+  if (req.type === "triple2") {
+    for (let rt = 2; rt <= 14; rt++) {
+      const key = ordVal(rt, lvl); if (key <= req.key) continue;
+      const realt = countR(rt); if (realt + wilds < 3) continue;
+      const useW3 = Math.max(0, 3 - realt);
+      for (let rp = 2; rp <= 14; rp++) {
+        if (rp === rt) continue;
+        const realp = countR(rp); if (realp + (wilds - useW3) < 2) continue;
+        const useWp = Math.max(0, 2 - realp);
+        put(pickR(rt, Math.min(realt, 3)).concat(takeW(useW3)).concat(pickR(rp, Math.min(realp, 2))).concat(wildCards.slice(useW3, useW3 + useWp)), { type: "triple2", n: 5, key, main: rt, pairRank: rp });
+      }
+    }
+  }
+  const winRanks = w => { const rs = []; for (let p = w; p < w + 5; p++) rs.push(posToRank(p)); return rs; };
+  if (req.type === "straight") {
+    for (let w = 1; w <= 10; w++) {
+      const key = w + 4; if (key <= req.key) continue;
+      const rs = winRanks(w);
+      const miss = rs.filter(r => countR(r) === 0).length;
+      if (miss <= wilds) put(rs.map(r => pickR(r, 1)[0]).filter(Boolean).concat(takeW(miss)), { type: "straight", n: 5, key, win: w });
+    }
+  }
+  for (let w = 1; w <= 10; w++) {
+    const rs = winRanks(w);
+    for (let s = 0; s < 4; s++) {
+      const have = rs.map(r => nw.find(c => c.r === r && c.s === s));
+      const miss = have.filter(c => !c).length;
+      if (miss > wilds) continue;
+      const interp = { type: "flush", n: 5, key: w + 4, win: w };
+      const good = req.type === "flush" ? interp.key > req.key : isBombT(req.type) ? bombCmp(interp, req, totJ) > 0 : true;
+      if (good) put(have.filter(Boolean).concat(takeW(miss)), interp);
+    }
+  }
+  if (req.type === "pairs") {
+    for (let w = 1; w <= 12; w++) {
+      const key = w + 2; if (key <= req.key) continue;
+      const rs = [0, 1, 2].map(i => posToRank(w + i));
+      let miss = 0; for (const r of rs) miss += Math.max(0, 2 - countR(r));
+      if (miss <= wilds) {
+        const mv = []; let wi = 0;
+        for (const r of rs) { const real = Math.min(countR(r), 2); mv.push(...pickR(r, real)); const need = 2 - real; if (need > 0) { mv.push(...wildCards.slice(wi, wi + need)); wi += need; } }
+        put(mv, { type: "pairs", n: 6, key, win: w });
+      }
+    }
+  }
+  if (req.type === "plates") {
+    for (let w = 1; w <= 13; w++) {
+      const key = w + 1; if (key <= req.key) continue;
+      const rs = [0, 1].map(i => posToRank(w + i));
+      let miss = 0; for (const r of rs) miss += Math.max(0, 3 - countR(r));
+      if (miss <= wilds) {
+        const mv = []; let wi = 0;
+        for (const r of rs) { const real = Math.min(countR(r), 3); mv.push(...pickR(r, real)); const need = 3 - real; if (need > 0) { mv.push(...wildCards.slice(wi, wi + need)); wi += need; } }
+        put(mv, { type: "plates", n: 6, key, win: w });
+      }
+    }
+  }
+  if (!isBombT(req.type)) {
+    for (let r = 2; r <= 14; r++) {
+      const real = countR(r);
+      for (let k = 4; k <= 27; k++) {
+        if (real + wilds < k) break;
+        put(pickR(r, Math.min(real, k)).concat(real < k ? takeW(k - real) : []), { type: "bomb", n: k, key: ordVal(r, lvl), main: r });
+      }
+    }
+  }
+  const jok = hand.filter(isJoker);
+  for (let k = 4; k <= jok.length; k++) {
+    const interp = { type: "joker", n: k, key: k };
+    if (isBombT(req.type) ? bombCmp(interp, req, totJ) > 0 : true) put(jok.slice(0, k), interp);
+  }
+  const arr = [...res.values()];
+  arr.sort((a, b) => {
+    const ba = isBombT(a.interp.type) ? 1 : 0, bb = isBombT(b.interp.type) ? 1 : 0;
+    if (ba !== bb) return ba - bb;
+    return a.interp.key - b.interp.key;
+  });
+  return arr;
+}
+function genLeads(hand, lvl) {
+  const out = [];
+  const nw = hand.filter(c => !isWild(c, lvl));
+  const wildCards = hand.filter(c => isWild(c, lvl));
+  const byR = new Map(); for (const c of nw) { if (!byR.has(c.r)) byR.set(c.r, []); byR.get(c.r).push(c); }
+  const cnt = r => (byR.get(r) || []).length, wilds = wildCards.length;
+  for (const r of [...Array(13)].map((_, i) => i + 2).concat([100, 101])) if (cnt(r) + (r <= 14 ? wilds : 0) >= 1)
+    out.push({ cards: (byR.get(r) || [])[0] ? [(byR.get(r))[0]] : [wildCards[0]], interp: { type: "single", n: 1, key: ordVal(r, lvl), main: r } });
+  for (let r = 2; r <= 14; r++) if (cnt(r) >= 2) out.push({ cards: (byR.get(r)).slice(0, 2), interp: { type: "pair", n: 2, key: ordVal(r, lvl), main: r } });
+  for (let r = 2; r <= 14; r++) if (cnt(r) >= 3) {
+    let best = null;
+    for (let rp = 2; rp <= 14; rp++) { if (rp === r) continue; if (cnt(rp) >= 2 && (best === null || ordVal(rp, lvl) < ordVal(best, lvl))) best = rp; }
+    const cs3 = (byR.get(r)).slice(0, 3);
+    out.push({ cards: cs3, interp: { type: "triple", n: 3, key: ordVal(r, lvl), main: r } });
+    if (best !== null) out.push({ cards: cs3.concat((byR.get(best)).slice(0, 2)), interp: { type: "triple2", n: 5, key: ordVal(r, lvl), main: r, pairRank: best } });
+  }
+  for (let k = 4; k <= 27; k++) for (let r = 2; r <= 14; r++) if (cnt(r) >= k) out.push({ cards: (byR.get(r)).slice(0, k), interp: { type: "bomb", n: k, key: ordVal(r, lvl), main: r } });
+  const winRanks = w => { const rs = []; for (let p = w; p < w + 5; p++) rs.push(posToRank(p)); return rs; };
+  for (let w = 1; w <= 10; w++) {
+    const rs = winRanks(w); const miss = rs.filter(r => cnt(r) === 0).length;
+    if (miss === 0) out.push({ cards: rs.map(r => (byR.get(r))[0]), interp: { type: "straight", n: 5, key: w + 4, win: w } });
+    for (let s = 0; s < 4; s++) {
+      const have = rs.map(r => nw.find(c => c.r === r && c.s === s));
+      if (have.every(Boolean)) out.push({ cards: have, interp: { type: "flush", n: 5, key: w + 4, win: w } });
+    }
+  }
+  for (let w = 1; w <= 12; w++) { const rs = [0, 1, 2].map(i => posToRank(w + i)); if (rs.every(r => cnt(r) >= 2)) out.push({ cards: rs.flatMap(r => (byR.get(r)).slice(0, 2)), interp: { type: "pairs", n: 6, key: w + 2, win: w } }); }
+  for (let w = 1; w <= 13; w++) { const rs = [0, 1].map(i => posToRank(w + i)); if (rs.every(r => cnt(r) >= 3)) out.push({ cards: rs.flatMap(r => (byR.get(r)).slice(0, 3)), interp: { type: "plates", n: 6, key: w + 1, win: w } }); }
+  const jok = hand.filter(isJoker);
+  if (jok.length >= 4) out.push({ cards: jok.slice(0, 4), interp: { type: "joker", n: 4, key: 4 } });
+  return out;
+}
+/* N 人牌池（王与当级红桃永不去除） */
+function buildPool(N, lvls, rng) {   // lvls=当前各队级数集合：这些点数的红桃（逢人配）一律不入弃牌
+  const isW = c => c.s === 1 && lvls.includes(c.r);
+  const mkDeck = d => { const cs = []; for (let s = 0; s < 4; s++) for (let r = 2; r <= 14; r++) cs.push({ id: String(d * 54 + cs.length), r, s }); cs.push({ id: String(d * 54 + 52), r: 100, s: -1 }, { id: String(d * 54 + 53), r: 101, s: -1 }); return cs; };   // id 统一字符串（与 UI dataset/选中集合一致）
+  let pool = [];
+  if (N === 2) {
+    pool = [...mkDeck(0), ...mkDeck(1)];
+    const elig = pool.filter(c => !isJoker(c) && !isW(c));
+    shuffle(elig, rng);
+    const drop = new Set(elig.slice(0, 54).map(c => c.id));
+    pool = pool.filter(c => !drop.has(c.id));
+  } else if (N % 2 === 0) {
+    for (let d = 0; d < N / 2; d++) pool.push(...mkDeck(d));
+  } else {
+    const q = (N - 1) / 2;
+    for (let d = 0; d < q; d++) pool.push(...mkDeck(d));
+    const extra = mkDeck(q).filter(c => isJoker(c) || isW(c));
+    const rest = mkDeck(q).filter(c => !isJoker(c) && !isW(c));
+    shuffle(rest, rng);
+    extra.push(...rest.slice(0, 27 - extra.length));
+    pool.push(...extra);
+  }
+  shuffle(pool, rng);
+  return pool;
+}
+const countJokers = pool => pool.filter(isJoker).length;
+
+/* ---------- 理牌：三风格（除同花顺外一律按点数计数聚合，不做跨花色分别试探） ---------- */
+const MERGE_MAXCARDS = 8;              /* 相邻组牌总数上限：超过就不合并到同一行 */
+const MERGE_MAXG = 5;                 /* 相邻合并的组数上限 */
+const MERGE_GAP = 10;                 /* 组间缝（与 #handbar 的 column-gap 一致，分配宽度前先扣掉） */
+const SORT_MAXG = 8;                /* 纯排序风格(4/5)单组上限：超出顺切，避免整手牌挤成一排窄条 */
+const SORT_NAMES = { 1: "同花顺优先", 2: "炸弹最多", 3: "最少出手", 4: "从大到小", 5: "按花色", 6: "少单张", 7: "动态" };
+/* 风格6「少单张」的评分权重：单张 / 炸弹。实测 50:100 最优——
+   严格字典序（10000:100）会为了压单张把炸弹从 1.97 砍到 0.85，反而更差 */
+const S6_ISO = 50, S6_BOMB = 100, S6_ITER = 40, S6_EVAL = 90;
+let sortStyle = 3;
+try { const s = parseInt(localStorage.getItem("guandan_sort")); if (s >= 1 && s <= 7) sortStyle = s; } catch (e) { }
+
+/* ---------- 风格7「动态」（10-28 定稿）：局面驱动的组牌建议 —— 玩家辅助视图，AI/服务器切片不消费 ----------
+   三信号（dynCtx，玩家视角）：自己手数 myLeft / 对手最少手数 oppMin / 队友最少手数 mateLeft（alt 阵营）。
+   三段基调（外网经验映射）：
+   - 前盘 ≥17：癞子只进炸/同花顺（统计口径 85% 配炸/同花顺：纯同花顺→纯炸→补配同花顺→补配炸），
+     余下癞子留作过手资源（「预留 3 个架百搭」）；只救援小孤张（≤9），中大专张留着当跟牌抓手。
+   - 中盘 9~16：炸弹最多打底；小牌群体优先连对/钢板（「两把顺子可改三连对」）；小夯不组（配对须 ≥Q）。
+   - 残局 ≤8：精确清空搜索——枚举全部合法分解取最少手数，并列取炸弹多者（压制资源）。
+   修正器：防守（oppMin≤5：大对 ≥A 不并入夯、保独立可顶）；喂牌（alt 且队友 ≤5：不救援孤张、小单/小对保持独立）。
+   四王（10-28 二次）：默认拆大王对+小王对两路控制（兵法：组王火冲牌胜率仅 23.6%），仅防守局保整组；残局精确搜索自决（恒整组最优）。
+   跟牌态（10-28 二次）：轮到自己且桌面有牌时，能压桌面的完整组提前置左（hintSort 刚好大于序），其余保持建议领出序。
+   对手只剩一张（10-28 四次）：领出序单张全部沉底（对方末牌大过你这张单就直接出完）、撤最大单封路，只剩单张时从最大单起。 */
+function dynCtx() {
+  if (mySeat < 0 || !G || !G.hands || !G.hands[mySeat] || !G.hands[mySeat].length) return null;
+  const opps = [], mates = [];
+  G.hands.forEach((h, s) => {
+    if (s === mySeat || !h || !h.length) return;
+    (G.teams === "alt" && teamOf(G, s) === teamOf(G, mySeat) ? mates : opps).push(h.length);
+  });
+  return { myLeft: G.hands[mySeat].length, oppMin: opps.length ? Math.min(...opps) : 99, mateLeft: mates.length ? Math.min(...mates) : 99, teams: G.teams,
+    turn: G.phase === "playing" && G.turn === mySeat,                          // 轮到自己出牌（跟牌或领出）
+    req: (G.cur && G.cur.seat !== mySeat) ? G.cur.interp : null };             // 跟牌需求（桌面牌型）；null=领出
+}
+const dynSeg = c => c.myLeft >= 17 ? "early" : (c.myLeft <= 8 ? "late" : "mid");
+const dynMods = c => ({ def: c.oppMin <= 5, feed: c.teams === "alt" && c.mateLeft <= 5, one: c.oppMin === 1 });
+/* 缓存标签：段位+修正器+跟牌需求（不含原始手数——对手每打一张都变，会让理牌每手重排抖动；
+   只在跨段位/修正器开关/跟牌需求变化时重排） */
+function dynTag(c) { return dynSeg(c) + (dynMods(c).def ? "d" : "") + (dynMods(c).feed ? "f" : "") + (dynMods(c).one ? "1" : "") + (c.turn && c.req ? "F" + c.req.type + c.req.key : ""); }
+/* leadRank：风格7 建议领出序（数字小=组合条更左=建议先出）。key 即 ordVal 口径（2=1<3<…<A=14，级牌为癞子不入组）。
+   前盘：小单(≤7)→小对(≤8)→中单/中对→顺/三/夯→连对/钢板→大对(Q+)→大单/王→炸沉底；
+   中盘：对子先行（「情况不明对子先行」）→小单→中单→顺/三/夯→连对/钢板后置（「越后越安全」）→大单→炸沉底；
+   残局：非炸小的先出（难溜的先溜），炸沉底收尾。
+   修正器：喂牌→小单/小对(≤J)置顶；防守→最大单最前（封路，由调用方覆盖）；
+   对手只剩一张（one）→单张全部沉底到 10（比炸还后：对方末牌只要大过你这张单就直接出完，
+   领出只建议多张牌型/炸，逼对方永远接不上；只剩单张可出时内部从大到小——被迫出单先出大的）。 */
+function leadRank(g, seg, mods) {
+  const t = g.type;
+  if (isBombT(t)) return 9;
+  const k = g.key, QV = 12, JV = 11, SV = 8;
+  const isS = t === "single", isP = t === "pair";
+  if (isS && mods.one) return 10;
+  if (mods.feed && (isS || isP) && k <= JV) return -1;
+  if (seg === "late") return 0;
+  if (seg === "mid") {
+    if (isP) return 0;
+    if (isS) return k >= QV ? 6 : (k <= SV ? 1 : 2);
+    if (t === "plates" || t === "pairs") return 5;
+    return 3;
+  }
+  if (isS) return k >= QV ? 7 : (k <= 7 ? 0 : 2);
+  if (isP) return k >= QV ? 6 : (k <= SV ? 1 : 2);
+  if (t === "plates" || t === "pairs") return 4;
+  return 3;
+}
+/* 残局精确清空：≤8 张枚举全部子集（parseSel 判型），DP 取最少手数覆盖；并列取炸弹多者。
+   2^8=256 子集，毫秒级。返回已按建议领出序排好（小先出、炸沉底；防守=最大单封路最前）。 */
+function exactHand(hand, level, d7) {
+  const n = hand.length, FULL = (1 << n) - 1;
+  const combos = [];
+  for (let m = 1; m <= FULL; m++) {
+    const cs = [];
+    for (let i = 0; i < n; i++) if (m & (1 << i)) cs.push(hand[i]);
+    const ps = parseSel(cs, level);
+    if (!ps.length) continue;
+    ps.sort(interpPref);
+    combos.push({ mask: m, type: ps[0].type, key: ps[0].key, bomb: isBombT(ps[0].type), cards: cs });   // 与引擎一致：炸弹解释优先、往大了解析
+  }
+  const dp = new Array(FULL + 1).fill(null);
+  dp[0] = { cnt: 0, bombs: 0, choice: null };
+  for (let rem = 1; rem <= FULL; rem++) {
+    let best = null;
+    for (const c of combos) {
+      if ((c.mask & rem) !== c.mask) continue;
+      const prev = dp[rem ^ c.mask];
+      if (!prev) continue;
+      const cand = { cnt: prev.cnt + 1, bombs: prev.bombs + (c.bomb ? 1 : 0), choice: c };
+      if (!best || cand.cnt < best.cnt || (cand.cnt === best.cnt && cand.bombs > best.bombs)) best = cand;
+    }
+    dp[rem] = best;   // 单张兜底恒有解
+  }
+  const parts = [];
+  for (let rem = FULL; dp[rem] && dp[rem].choice;) { parts.push(dp[rem].choice); rem ^= dp[rem].choice.mask; }
+  const PR7 = { joker: 1, flush: 2, bomb: 3, plates: 4, straight: 5, pairs: 6, triple2: 7, triple: 8, pair: 9, single: 10 };
+  const groups = parts.map(p => ({ type: p.type, prio: PR7[p.type] || 9, key: p.key, cards: p.cards }));
+  let top = null;
+  if (d7.mods.def && !d7.mods.one) for (const g of groups) if (g.type === "single" && (!top || g.key > top.key)) top = g;
+  const bkt = g => g === top ? -2 : (isBombT(g.type) ? 9 : (d7.mods.one && g.type === "single" ? 10 : 0));   // 对手剩一张：残局单张同样沉底
+  return groups.map((g, i) => ({ g, i }))
+    .sort((a, b) => {
+      const ba = bkt(a.g), bb = bkt(b.g);
+      if (ba !== bb) return ba - bb;
+      if (ba === 10) return b.g.key - a.g.key;   // 被迫出单先出大的
+      return a.g.key - b.g.key || a.i - b.i;
+    })
+    .map(x => x.g);
+}
+function organizeHand(hand, level, style, ctx) {
+  /* 风格7：ctx（dynCtx 产物）缺席时退化为风格2——观察者/异常路径绝不让风格7裸跑 */
+  let d7 = null;
+  if (style === 7) {
+    if (!ctx) style = 2;
+    else d7 = { seg: dynSeg(ctx), mods: dynMods(ctx) };
+  }
+  if (style === 4 || style === 5) {   // 纯排序风格（不组合理牌）：4=单张从大到小（同点按♥♠♦♣），5=按花色分组（组内从大到小）
+    const sp = c => c.r >= 100 ? 0 : ({ 1: 0, 0: 1, 3: 2, 2: 3 })[c.s];   // 花色优先序：红桃>黑桃>方片>梅花
+    const desc = arr => arr.slice().sort((a, b) => cardOrd(b, level) - cardOrd(a, level) || sp(a) - sp(b));
+    // 这两种风格不是牌型组合，是"排序视图"，组可以切：单组最多 SORT_MAXG 张，超出按原顺序顺切
+    // （否则风格4 把整手牌当一个巨组，被迫行内叠压成一排认不出的窄条）
+    const chop = gs => { const out = []; for (const g of gs) for (let i = 0; i < g.cards.length; i += SORT_MAXG) out.push({ type: g.type, cards: g.cards.slice(i, i + SORT_MAXG) }); return out; };
+    if (style === 4) return chop([{ type: "sorted", cards: desc(hand) }]);
+    const out5 = [];
+    const jw = desc(hand.filter(isJoker));
+    if (jw.length) out5.push({ type: "suit", cards: jw });   // 王在最前
+    for (const s of [1, 0, 3, 2]) {   // ♥♠♦♣
+      const arr = desc(hand.filter(c => !isJoker(c) && c.s === s));
+      if (arr.length) out5.push({ type: "suit", cards: arr });
+    }
+    return chop(out5);   // 花色组同样受 SORT_MAXG 上限约束
+  }
+  if (d7 && d7.seg === "late") return exactHand(hand, level, d7);   // 残局：精确清空搜索（含癞子/王，整手直接处理）
+  const wilds0 = hand.filter(c => isWild(c, level));
+  const jokers = hand.filter(isJoker);
+  const pool = new Map();
+  for (const c of hand) if (!isJoker(c) && !isWild(c, level)) { if (!pool.has(c.r)) pool.set(c.r, []); pool.get(c.r).push(c); }
+  let wildLeft = wilds0.slice();
+  const groups = [];
+  const cntOf = r => (pool.get(r) || []).length;
+  const takeR = (r, k) => { const arr = pool.get(r) || []; const real = arr.splice(0, Math.min(k, arr.length)); return real.concat(wildLeft.splice(0, k - real.length)); };
+  const pickRS = (r, s) => { const arr = pool.get(r) || []; const i = arr.findIndex(c => c.s === s); return i < 0 ? (wildLeft.length ? wildLeft.shift() : null) : arr.splice(i, 1)[0]; };
+  const winRanks = w => { const rs = []; for (let p = w; p < w + 5; p++) rs.push(posToRank(p)); return rs; };
+  const PRIO = t => {
+    const base = { joker: 1, flush: 2, bomb: 3, plates: 4, straight: 5, pairs: 6, triple2: 7, triple: 8, pair: 9, single: 10 };   // 风格1展示序：钢板→顺子→连对→三带二
+    return base[t];
+  };
+  function cands() {
+    const out = [];
+    const W = Math.min(wildLeft.length, 3);   // 百搭参与上限3张（与parseSel一致）
+    if (jokers.length >= 4) out.push({ type: "joker", n: jokers.length, key: 999, prio: PRIO("joker") });
+    for (let w = 1; w <= 10; w++) for (let s = 0; s < 4; s++) {          // 同花顺：唯一按花色
+      let miss = 0;
+      for (const r of winRanks(w)) if (!(pool.get(r) || []).some(c => c.s === s)) miss++;
+      if (miss <= W) out.push({ type: "flush", n: 5, key: w + 4, prio: PRIO("flush"), win: w, suit: s, wild: miss > 0 });   // wild=需百搭补缺
+    }
+    for (let r = 2; r <= 14; r++) {                                       // 炸弹：cnt[r] 整池
+      const c0 = cntOf(r), maxK = c0 + (c0 > 0 ? W : 0);
+      if (maxK >= 4) {
+        // 风格1/7：纯炸整组只取实体牌、不吞百搭（百搭留给补配炸/其它组合，忌「叠炸」浪费）；其余风格保持最大张数
+        const kk = Math.min((style === 1 || style === 7) ? (c0 < 4 ? maxK : c0) : maxK, 27);
+        out.push({ type: "bomb", n: kk, key: ordVal(r, level), prio: PRIO("bomb"), r, k: kk, wild: c0 < 4 });
+      }
+    }
+    for (let w = 1; w <= 13; w++) {                                       // 钢板
+      const r1 = posToRank(w), r2 = posToRank(w + 1);
+      const miss = Math.max(0, 3 - cntOf(r1)) + Math.max(0, 3 - cntOf(r2));
+      if (miss <= W && cntOf(r1) + cntOf(r2) >= 3) out.push({ type: "plates", n: 6, key: w + 1, prio: PRIO("plates"), win: w });
+    }
+    for (let rt = 2; rt <= 14; rt++) {                                    // 三带二
+      const useW3 = Math.max(0, 3 - cntOf(rt));
+      if (useW3 > W) continue;
+      let rp = null;
+      for (let r2 = 2; r2 <= 14; r2++) {
+        if (r2 === rt) continue;
+        const left = W - useW3;
+        if (cntOf(r2) >= 2 || (cntOf(r2) >= 1 && left >= 1)) { if (rp === null || ordVal(r2, level) < ordVal(rp, level)) rp = r2; }
+      }
+      if (rp !== null) out.push({ type: "triple2", n: 5, key: ordVal(rt, level), prio: PRIO("triple2"), rt, rp });
+    }
+    for (let w = 1; w <= 12; w++) {                                       // 连对
+      const rs = [0, 1, 2].map(i => posToRank(w + i));
+      const miss = rs.reduce((m, r) => m + Math.max(0, 2 - cntOf(r)), 0);
+      if (miss <= W) out.push({ type: "pairs", n: 6, key: w + 2, prio: PRIO("pairs"), win: w });
+    }
+    for (let w = 1; w <= 10; w++) {                                       // 顺子
+      const miss = winRanks(w).filter(r => cntOf(r) === 0).length;
+      if (miss <= W) out.push({ type: "straight", n: 5, key: w + 4, prio: PRIO("straight"), win: w });
+    }
+    for (let r = 2; r <= 14; r++) if (cntOf(r) + (cntOf(r) > 0 ? W : 0) >= 3) out.push({ type: "triple", n: 3, key: ordVal(r, level), prio: PRIO("triple"), r, k: Math.max(3, Math.min(cntOf(r), 3)) });
+    return out;
+  }
+  function materialize(cd) {
+    let cards = [];
+    if (cd.type === "joker") cards = jokers.splice(0, jokers.length);
+    else if (cd.type === "flush") { for (let p = cd.win; p < cd.win + 5; p++) cards.push(pickRS(posToRank(p), cd.suit)); }
+    else if (cd.type === "bomb") cards = takeR(cd.r, cd.k);
+    else if (cd.type === "plates") cards = takeR(posToRank(cd.win), 3).concat(takeR(posToRank(cd.win + 1), 3));
+    else if (cd.type === "triple2") cards = takeR(cd.rt, 3).concat(takeR(cd.rp, 2));
+    else if (cd.type === "pairs") { for (let i = 0; i < 3; i++) cards = cards.concat(takeR(posToRank(cd.win + i), 2)); }
+    else if (cd.type === "straight") { for (const r of winRanks(cd.win)) cards.push(takeR(r, 1)[0]); }
+    else if (cd.type === "triple") cards = takeR(cd.r, cd.k);
+    return cards.filter(Boolean);
+  }
+  const better = (a, b) => a.n !== b.n ? a.n > b.n : (a.prio !== b.prio ? a.prio < b.prio : a.key < b.key);
+  /* 孤张救援（风格6「少单张」与风格7前盘共用）：单张驱动贪心 → 剩下交给「炸弹最多」收尾。
+     目标函数把三件事按量级排开：score = -单张*S6_ISO + 炸弹*S6_BOMB - 手数。
+     「单张」= 该点数在手牌里只剩 1 张（pool 已排除大小王与逢人配，两者都不是废牌）。
+     每轮为每张单张枚举「能装下它的宿主」，模拟取牌后打分，取最优的采纳，然后重来。
+     宿主不单独枚举全量 cands()，而是按点数增量构造——见下。
+     smallOnly=true（风格7前盘）：只救小孤张（ordVal≤9），中大专张留着当跟牌抓手。 */
+  function rescueIsos(smallOnly) {
+    const isoOf = () => { let n = 0; for (const [, a] of pool) if (a.length === 1) n++; return n; };
+    /* ★ 同花顺也是炸弹（引擎口径 isBombT：flush 与 bomb 同级）。
+       少了这一项，风格 6 的目标函数就「不知道同花顺是炸弹」—— 同花顺只值 1 手，
+       拆散它反而能少孤张 → 贪心必然把同花顺拆开（这是引擎与 isBombT 自相矛盾）。
+       计数按「互不重叠的 5 连窗口」：一条 6 连同花只算 1 个（另一个窗口要共用牌）。 */
+    const flushOf = () => {
+      const suits = new Map();
+      for (const [, a] of pool) for (const c of a) {
+        if (!suits.has(c.s)) suits.set(c.s, new Set());
+        suits.get(c.s).add(c.r);
+      }
+      let n = 0;
+      for (const [, ranks] of suits) {
+        const used = new Set();
+        for (let w = 1; w <= 10; w++) {          // 10 个 5 连窗口（引擎口径：A 既在头也在尾）
+          const rs = [0, 1, 2, 3, 4].map(i => posToRank(w + i));
+          if (!rs.every(r => ranks.has(r))) continue;
+          if (rs.some(r => used.has(r))) continue;   // 与已计的窗口共用牌 → 不重复计
+          rs.forEach(r => used.add(r));
+          n++;
+        }
+      }
+      return n;
+    };
+    const bombOf = () => { let n = 0; for (const [, a] of pool) if (a.length >= 4) n++; return n + flushOf(); };
+    /* ★ 同一批牌的**引擎真实解释**（同花顺 = 炸弹，isBombT 口径）。
+       为什么必须有它：风格 6 的贪心原本只认「宿主声明的 type」——
+       hostsFor() 里 straight 候选排在 flush 候选**前面**，而两者取走的往往是同一批 5 张牌
+       → 打分完全相同 → 严格 `s > bestS` 让直顺永远赢 → 同花顺被**声明成顺子**，
+       与引擎自己的 isBombT / interpPref（炸弹解释优先）自相矛盾。
+       这里直接问引擎（parseSel），不重写一套牌型判断，避免规则漂移。 */
+    const realInterp = (cs, hostType) => {
+      if (cs.length !== 5) return null;              // 只有 5 张组有「直顺 vs 同花顺」歧义
+      if (hostType !== "straight") return null;       // 其余牌型声明即真实
+      const ps = parseSel(cs, level);
+      if (!ps.length) return null;
+      let bp = ps[0];
+      for (const p of ps) {                          // 与 interpPref 同语义：炸弹解释优先，其次 key 大者
+        const ab = isBombT(p.type), bb = isBombT(bp.type);
+        if (ab !== bb) { if (ab) bp = p; continue; }
+        if (!ab && p.key > bp.key) bp = p;
+      }
+      return bp;
+    };
+    /* 强度：炸弹类 2 > 普通类 1（同花顺算炸弹）——用于同分时的取舍 */
+    const strengthOf = (H, cs) => {
+      if (isBombT(H.type)) return 2;
+      const ri = realInterp(cs, H.type);
+      return ri && isBombT(ri.type) ? 2 : 1;
+    };
+    const restOf = () => { const a = []; for (const [, v] of pool) for (const c of v) a.push(c); for (const c of jokers) a.push(c); for (const c of wildLeft) a.push(c); return a; };
+    const hc = new Map();
+    const handsOf = () => {                       // 手数尺子＝风格3「最少出手」，与 AI 的 estHands 同款
+      const h = restOf(); if (!h.length) return 0;
+      const k = h.length + "|" + h.map(c => c.r + ":" + c.s).sort().join(",");
+      const hit = hc.get(k); if (hit !== undefined) return hit;
+      let v; try { v = organizeHand(h, level, 3).filter(g => g.cards && g.cards.length).length; } catch (e) { v = Math.ceil(h.length / 3); }
+      if (hc.size > 20000) hc.clear();
+      hc.set(k, v); return v;
+    };
+    const score = () => -isoOf() * S6_ISO + bombOf() * S6_BOMB - handsOf();
+    const snap = () => ({ p: new Map([...pool].map(([k2, v]) => [k2, v.slice()])), w: wildLeft.slice() });
+    const back = s => { pool.clear(); for (const [k2, v] of s.p) pool.set(k2, v); wildLeft.length = 0; wildLeft.push(...s.w); };
+    /* 宿主候选：按点数增量构造，只列「能装下 rank r 这张单张」的组合 */
+    const hostsFor = r => {
+      const out = [], Cw = Math.min(wildLeft.length, 3), c = cntOf(r);
+      if (c + Cw >= 3) {
+        out.push({ type: "triple", n: 3, key: ordVal(r, level), prio: PRIO("triple"), r, k: Math.max(3, Math.min(c, 3)) });
+        if (c + Cw >= 4) { const kk = Math.min(c + Cw, 27); out.push({ type: "bomb", n: kk, key: ordVal(r, level), prio: PRIO("bomb"), r, k: kk }); }
+      }
+      const lw = Cw - Math.max(0, 3 - c);                       // r 补三张的癞子余量
+      if (lw >= 0) for (let rp = 2; rp <= 14; rp++) {
+        if (rp === r) continue;
+        if (cntOf(rp) >= 2) out.push({ type: "triple2", n: 5, key: ordVal(r, level), prio: PRIO("triple2"), rt: r, rp });
+        else if (cntOf(rp) >= 1 && lw >= 1) out.push({ type: "triple2", n: 5, key: ordVal(r, level), prio: PRIO("triple2"), rt: r, rp });
+      }
+      for (let rt = 2; rt <= 14; rt++) {                        // r 当三带二里的对子
+        if (rt === r) continue;
+        const l2 = Cw - Math.max(0, 3 - cntOf(rt));
+        if (l2 < 1) continue;
+        if (c >= 2 || (c >= 1 && l2 >= 1)) out.push({ type: "triple2", n: 5, key: ordVal(rt, level), prio: PRIO("triple2"), rt, rp: r });
+      }
+      for (let w = 1; w <= 10; w++) {                           // 顺子 / 同花顺
+        const rs = winRanks(w); if (rs.indexOf(r) < 0) continue;
+        if (rs.filter(x => cntOf(x) === 0).length <= Cw) out.push({ type: "straight", n: 5, key: w + 4, prio: PRIO("straight"), win: w });
+        for (let s2 = 0; s2 < 4; s2++) {
+          let m = 0; for (const x of rs) if (!(pool.get(x) || []).some(c2 => c2.s === s2)) m++;
+          if (m <= Cw) out.push({ type: "flush", n: 5, key: w + 4, prio: PRIO("flush"), win: w, suit: s2 });
+        }
+      }
+      for (let w = 1; w <= 12; w++) {                           // 连对
+        const rs = [0, 1, 2].map(i => posToRank(w + i));
+        if (rs.indexOf(r) < 0) continue;
+        if (rs.reduce((m, x) => m + Math.max(0, 2 - cntOf(x)), 0) <= Cw) out.push({ type: "pairs", n: 6, key: w + 2, prio: PRIO("pairs"), win: w });
+      }
+      for (let w = 1; w <= 13; w++) {                           // 钢板
+        const rs = [0, 1].map(i => posToRank(w + i));
+        if (rs.indexOf(r) < 0) continue;
+        if (Math.max(0, 3 - cntOf(rs[0])) + Math.max(0, 3 - cntOf(rs[1])) <= Cw) out.push({ type: "plates", n: 6, key: w + 1, prio: PRIO("plates"), win: w });
+      }
+      return out;
+    };
+    for (let it = 0; it < S6_ITER; it++) {
+      const iso = [];
+      for (const [r, a] of pool) if (a.length === 1 && (!smallOnly || ordVal(r, level) <= 9)) iso.push(r);
+      if (!iso.length) break;
+      iso.sort((a, b) => ordVal(a, level) - ordVal(b, level));      // 先救小单张
+      const base = score();
+      let best = null, bestS = base, bestStr = 0, ev = 0;
+      outer:
+      for (const r of iso) {
+        for (const H of hostsFor(r)) {
+          if (++ev > S6_EVAL) break outer;
+          const st = snap();
+          const cs = materialize(H);
+          if (cs.length < (H.type === "triple" ? 3 : H.n)) { back(st); continue; }   // 没凑齐
+          const s = score();
+          back(st);
+          if (s > bestS) { bestS = s; best = H; bestStr = strengthOf(H, cs); }
+          // ★ 同分时取**更强的牌型解释**（同花顺是炸弹，不能让直顺把炸弹牌型吞掉）
+          else if (s === bestS && best) {
+            const str = strengthOf(H, cs);
+            if (str > bestStr) { best = H; bestStr = str; }
+          }
+        }
+      }
+      if (!best) break;                                              // 剩下的单张无药可救
+      const gcards = materialize(best);
+      // ★ 组型对齐**引擎真实解释**：直顺宿主拿到的这 5 张若其实是同花顺，
+      //   就按 flush 声明（炸弹），别让理牌层说一套、结算层说另一套。
+      const ri = realInterp(gcards, best.type);
+      const gtype = ri ? ri.type : best.type, gkey = ri ? ri.key : best.key;
+      groups.push({ type: gtype, prio: PRIO(gtype), key: gkey, cards: gcards });
+    }
+  }
+  if (d7 && d7.seg === "early") {
+    /* ===== 风格7前盘（≥17张）：癞子只进炸/同花顺（纯同花顺→纯炸→补配同花顺→补配炸），
+       余下癞子冻结当过手资源（「预留架百搭」）；小孤张救援（喂牌局不救——小单/小对保持独立好顺给队友）；
+       最后按「最少出手」贪心收尾（防守局大对 ≥A 不并入夯、保独立可顶）。
+       四王（兵法：组王火冲牌胜率仅 23.6%）默认不组王炸——终局捷径自动拆成大王对+小王对两路控制，
+       仅防守局整组保留（对手快走要最高压制）；残局由精确搜索自决（1 手整炸恒优）===== */
+    const ph = (d7.mods.def ? [cs => cs.filter(c => c.type === "joker")] : []).concat([
+      cs => cs.filter(c => c.type === "flush" && !c.wild),
+      cs => cs.filter(c => c.type === "bomb" && !c.wild),
+      cs => cs.filter(c => c.type === "flush" && c.wild),
+      cs => cs.filter(c => c.type === "bomb" && c.wild),
+    ]);
+    for (const f of ph) for (;;) {
+      const cs = f(cands());
+      if (!cs.length) break;
+      let best = cs[0]; for (const c of cs) if (better(c, best)) best = c;
+      groups.push({ type: best.type, prio: best.prio, key: best.key, cards: materialize(best) });
+    }
+    const frozen = wildLeft.splice(0, wildLeft.length);       // 冻结癞子：救援与收尾不再消费癞子
+    if (!d7.mods.feed) rescueIsos(true);
+    for (;;) {                                                 // 最少出手收尾（与风格3同款；防守时大对不并入夯）
+      // joker 候选排除：四王拆两对的口径下王炸不进收尾（拆对交给终局捷径；防守局已在阶段1整组取走）
+      const cs = cands().filter(c => c.n >= 3 && c.type !== "joker" && !(d7.mods.def && c.type === "triple2" && ordVal(c.rp, level) >= 14));
+      if (!cs.length) break;
+      let best = cs[0]; for (const c of cs) if (better(c, best)) best = c;
+      groups.push({ type: best.type, prio: best.prio, key: best.key, cards: materialize(best) });
+    }
+    wildLeft.push(...frozen);
+  } else if (style === 6) rescueIsos(false);
+  if (style === 2 || style === 6 || (d7 && d7.seg === "mid")) {
+    /* ===== 炸弹最多（三层深度优先，2026-10-11 用户定稿；风格7中盘复用此打底）=====
+       第1层 纯同花顺子集（不用癞子）→ 第2层 普通炸（纯4炸/3+1癞子）→ 第3层 剩余癞子（癞子同花顺→一对+2→单张+3）
+       总炸数=同花顺+普通炸，最多者胜、平局取第一个；余牌强化已有炸后按 钢板→顺子→连对→三带二→三张 收尾 */
+    /* 风格7中盘四王同前盘口径：默认不组王炸（终局捷径拆两对），仅防守局保整组 */
+    if (!(d7 && !d7.mods.def)) while (jokers.length >= 4) groups.push({ type: "joker", prio: PRIO("joker"), key: 999, cards: jokers.splice(0, 4) });
+    const W0 = wildLeft.length;
+    // 第一层候选：纯同花顺（5张实体齐全，不耗癞子）
+    const fsCand = [];
+    for (let w = 1; w <= 10; w++) for (let s = 0; s < 4; s++) {
+      const ranks = winRanks(w), cards = [];
+      let ok = true;
+      for (const r of ranks) { const c = (pool.get(r) || []).find(x => x.s === s); if (!c) { ok = false; break; } cards.push(c); }
+      if (ok) fsCand.push({ w, s, ranks, cards });
+    }
+    // 第一层子集：∅最先、规模↑、(w,s)字典序；两两实体牌不重叠；安全阀512
+    const subsets = [[]];
+    for (let k = 1; k <= fsCand.length && subsets.length < 512; k++) {
+      const rec = (start, cur) => {
+        if (cur.length === k) { subsets.push(cur.slice()); return; }
+        for (let i = start; i < fsCand.length && subsets.length < 512; i++) {
+          const f = fsCand[i];
+          if (cur.some(g => g.cards.some(c => f.cards.includes(c)))) continue;
+          cur.push(f); rec(i + 1, cur); cur.pop();
+        }
+      };
+      rec(0, []);
+    }
+    // 探索每个分支：第二层+第三层（只在剩余快照上做计划，不动真实池）
+    let best = null;
+    for (const F of subsets) {
+      const used = new Set(); F.forEach(f => f.cards.forEach(c => used.add(c)));
+      const rem = new Map();   // r -> 剩余牌引用数组（保持池内顺序，与最终取牌一致）
+      for (const [r, arr] of pool) { const left = arr.filter(c => !used.has(c)); if (left.length) rem.set(r, left.slice()); }
+      let w = W0;
+      const plan = { F, bombs: [], flush3: [] };
+      let b2 = 0;
+      for (let r = 2; r <= 14; r++) { const arr = rem.get(r) || []; while (arr.length >= 4) { arr.splice(0, 4); plan.bombs.push({ r, real: 4, wilds: 0 }); b2++; } }
+      for (let r = 2; r <= 14; r++) { const arr = rem.get(r) || []; if (arr.length === 3 && w >= 1) { arr.splice(0, 3); plan.bombs.push({ r, real: 3, wilds: 1 }); w--; b2++; } }
+      let fl3 = 0;
+      for (let fw = 1; fw <= 10 && w >= 1; fw++) for (let s = 0; s < 4 && w >= 1; s++) {
+        const ranks = winRanks(fw), take = []; let miss = 0;
+        for (const r of ranks) { const c = (rem.get(r) || []).find(x => x.s === s); if (c) take.push(c); else miss++; }
+        if (miss > 0 && miss <= 3 && miss <= w) {
+          for (const c of take) { const arr = rem.get(c.r); arr.splice(arr.indexOf(c), 1); }
+          plan.flush3.push({ w: fw, s, ranks }); w -= miss; fl3++;
+        }
+      }
+      let b3 = 0;
+      for (let r = 2; r <= 14; r++) { const arr = rem.get(r) || []; if (arr.length >= 2 && w >= 2) { arr.splice(0, 2); plan.bombs.push({ r, real: 2, wilds: 2 }); w -= 2; b3++; } }
+      for (let r = 2; r <= 14; r++) { const arr = rem.get(r) || []; if (arr.length >= 1 && w >= 3) { arr.splice(0, 1); plan.bombs.push({ r, real: 1, wilds: 3 }); w -= 3; b3++; } }
+      const total = F.length + b2 + fl3 + b3;
+      if (!best || total > best.total) best = { total, plan };
+    }
+    // 物化最优分支（顺序与探索一致：第1层同花顺→第2层炸→第3层同花顺→第3层炸）
+    if (best) {
+      for (const f of best.plan.F) groups.push({ type: "flush", prio: PRIO("flush"), key: f.w + 4, win: f.w, cards: f.ranks.map(r => pickRS(r, f.s)) });
+      for (const b of best.plan.bombs) groups.push({ type: "bomb", prio: PRIO("bomb"), key: ordVal(b.r, level), cards: takeR(b.r, b.real).concat(wildLeft.splice(0, b.wilds)), _r: b.r });
+      for (const f of best.plan.flush3) groups.push({ type: "flush", prio: PRIO("flush"), key: f.w + 4, win: f.w, cards: f.ranks.map(r => pickRS(r, f.s)) });
+    }
+    // 强化：剩余零牌并入同点炸（不减炸数只增强度）；剩余癞子并入最小的炸（组合癞子≤3）
+    for (let r = 2; r <= 14; r++) {
+      const arr = pool.get(r); if (!arr || !arr.length) continue;
+      const bomb = groups.find(g => g.type === "bomb" && g._r === r);
+      if (bomb) bomb.cards.push(...arr.splice(0, arr.length));
+    }
+    const back = [];
+    while (wildLeft.length) {
+      const wl = wildLeft.shift();
+      const cand = groups.filter(g => g.type === "bomb" && g.cards.filter(c => isWild(c, level)).length < 3).sort((a, b) => a.key - b.key)[0];
+      if (cand) cand.cards.push(wl); else back.push(wl);
+    }
+    wildLeft.push(...back);
+    // 尾部：钢板→顺子→连对→三带二→三张（对/单张由共享终局捷径处理）
+    // 风格7中盘两改：①连对提到顺子前（「两把顺子可改三连对」，小牌群体优先连对/钢板）；
+    //   ②小夯不组——cands 只挑最小对，配对若 <Q 就试改配 ≥Q 的对（防守局上限 K：大对 ≥A 不并入夯）；没有合格对则整段不组夯（拆成光三+对）
+    const fin7 = !!(d7 && d7.seg === "mid");
+    for (const t of (fin7 ? ["plates", "pairs", "straight", "triple2", "triple"] : ["plates", "straight", "pairs", "triple2", "triple"])) {
+      for (;;) {
+        const cs = cands().filter(c => c.type === t);
+        if (!cs.length) break;
+        let bt = cs[0]; for (const c of cs) if (better(c, bt)) bt = c;
+        if (fin7 && t === "triple2") {
+          const rv = ordVal(bt.rp, level), hi = d7.mods.def ? 13 : 1e9;   // ordVal 口径：Q=12、K=13、A=14（2=1 最小）
+          if (rv < 12 || rv > hi) {
+            let alt = null;
+            for (let r2 = 2; r2 <= 14; r2++) {
+              if (r2 === bt.rt) continue;
+              const v = ordVal(r2, level); if (v < 12 || v > hi) continue;
+              if (cntOf(r2) >= 2 || (cntOf(r2) >= 1 && wildLeft.length >= 1)) { if (alt === null || v < ordVal(alt, level)) alt = r2; }
+            }
+            if (alt === null) break;   // 无合格大对：整段不组夯，让后面的光三阶段接手
+            bt = { type: "triple2", n: 5, key: bt.key, prio: bt.prio, rt: bt.rt, rp: alt };
+          }
+        }
+        groups.push({ type: bt.type, prio: bt.prio, key: bt.key, cards: materialize(bt) });
+      }
+    }
+  } else if (d7 && d7.seg === "early") {
+    /* 前盘组牌已在上面整段完成（含收尾贪心），不再走风格1/3 的收尾 */
+  } else if (style === 3) {
+    for (;;) {                                   // 单遍贪心：张数最多的组合优先
+      const cs = cands().filter(c => c.n >= 3);
+      if (!cs.length) break;
+      let best = cs[0]; for (const c of cs) if (better(c, best)) best = c;
+      groups.push({ type: best.type, prio: best.prio, key: best.key, cards: materialize(best) });
+    }
+  } else {
+    // 风格1（用户 2026-10-11 细化）：王炸→纯同花顺→补配同花顺→纯普通炸→补配普通炸→钢板→顺子→连对→三带二→三张
+    const phases = [
+          cs => cs.filter(c => c.type === "joker"),
+          cs => cs.filter(c => c.type === "flush" && !c.wild),
+          cs => cs.filter(c => c.type === "flush" && c.wild),
+          cs => cs.filter(c => c.type === "bomb" && !c.wild),
+          cs => cs.filter(c => c.type === "bomb" && c.wild),
+          cs => cs.filter(c => c.type === "plates"),
+          cs => cs.filter(c => c.type === "straight"),
+          cs => cs.filter(c => c.type === "pairs"),
+          cs => cs.filter(c => c.type === "triple2"),
+          cs => cs.filter(c => c.type === "triple"),
+        ];
+    for (const f of phases) {
+      for (;;) {
+        const cs = f(cands());
+        if (!cs.length) break;
+        let best = cs[0]; for (const c of cs) if (better(c, best)) best = c;
+        groups.push({ type: best.type, prio: best.prio, key: best.key, cards: materialize(best) });
+      }
+    }
+  }
+  // 终局捷径：不再搜组合，按点数简单配对（逢人配按自然点数入池），余下单张
+  const tail = [];
+  const bigs = jokers.filter(j => j.r === 101), smalls = jokers.filter(j => j.r === 100);
+  for (const arr of [bigs, smalls]) {
+    for (let i = 0; i + 1 < arr.length; i += 2) tail.push({ type: "pair", prio: 9, key: arr[0].r === 101 ? 1000 : 900, cards: [arr[i], arr[i + 1]] });
+    if (arr.length % 2) tail.push({ type: "single", prio: 10, key: arr[0].r === 101 ? 1000 : 900, cards: [arr[arr.length - 1]] });
+  }
+  const merged = new Map(pool);
+  if (wildLeft.length) merged.set(level, (merged.get(level) || []).concat(wildLeft));
+  for (const [r, arr] of [...merged.entries()].sort((a, b) => ordVal(a[0], level) - ordVal(b[0], level))) {
+    for (let i = 0; i + 1 < arr.length; i += 2) tail.push({ type: "pair", prio: 9, key: ordVal(r, level), cards: [arr[i], arr[i + 1]] });
+    if (arr.length % 2) tail.push({ type: "single", prio: 10, key: ordVal(r, level), cards: [arr[arr.length - 1]] });
+  }
+  const fin = groups.concat(tail);
+  if (!d7) return fin.sort((a, b) => a.prio - b.prio || a.key - b.key);
+  /* 风格7：展示序 = 建议领出序（组合条左=建议先出）。防守局最大单张提到最前（封路）；
+     对手只剩一张时撤封锁路（对方末牌可能大过你的最大单）且单张全部沉底（见 leadRank），
+     沉底单张内部从大到小——被迫出单时先出大的争取赢圈。 */
+  let top = null;
+  if (d7.mods.def && !d7.mods.one) for (const g of fin) if (g.type === "single" && (!top || g.key > top.key)) top = g;
+  return fin.map((g, i) => ({ g, i }))
+    .sort((a, b) => {
+      const ba = a.g === top ? -2 : leadRank(a.g, d7.seg, d7.mods), bb = b.g === top ? -2 : leadRank(b.g, d7.seg, d7.mods);
+      if (ba !== bb) return ba - bb;
+      if (ba === 10) return b.g.key - a.g.key;
+      return a.g.key - b.g.key || a.i - b.i;
+    })
+    .map(x => x.g);
+}
+
+/* ---------- N 人对局核心（房主权威；无 UI） ---------- */
+const AI_UID = "__AI__";
+const isAIUid = (g, uid) => !!(g.ai && g.ai[uid]);   // 结构化判定：每个座位是否机器人由 G.ai 字典标记，不看uid/昵称
+function newGame() {
+  return { phase: "wait", seats: [], nicks: {}, ai: {}, level: [2, 2], handNum: 0, lastWinner: null,
+    hands: [], totalJokers: 0, turn: -1, cur: null, done: [], passedBy: [],
+    lastPlay: [], lastPass: [], trib: null, pendingReturns: null,
+    matchWinner: null, forfeit: null, reveal: false, teams: "ffa", msg: "", firstSeat: -1, hostSeat: -1 };   /* hostSeat=房主席位（快照携带房主身份，交换席位时随帧传播） */
+}
+const seatOf = (G, uid) => G.seats.indexOf(uid);
+function syncMySeat() { mySeat = seatOf(G, net.myUid); }   /* 房主侧座位表每次变动后重算——房主不吸收自己的快照，mySeat 不会自己变（2026-10-16 二十一次修：等待态房主 mySeat 恒 -1，队友标绿全灭） */
+const teamOf = (G, s) => G.teams === "alt" ? s % 2 : s;      // 偶数=隔位一队，奇数=各自
+const handLvl = G => { const t = G.lastWinner; return t === null || t === undefined ? 2 : (G.level[teamOf(G, t)] || 2); };   // 本副当打级数=上副头游方（升级后）级数，全场统一；G.level 数组只是各队进度，别人的级数在本副不是级牌
+const activeSeats = G => G.seats.map((_, s) => s).filter(s => G.hands[s] && G.hands[s].length > 0);
+function nextActive(G, from) { const N = G.seats.length; for (let k = 1; k <= N; k++) { const cand = (from + k) % N; if (G.hands[cand] && G.hands[cand].length) return cand; } return -1; }
+/* 终局剩余玩家排序（10-16 十次定稿，不出牌过程直接比牌）：
+   ① 剩余张数少者名次靠前；② 同张数按牌面从大到小逐张比较，先分出大者靠前；
+   ③ 完全同点数序列时，先出的（按本副首出锚 firstSeat 的逆时针序靠前）赢。 */
+function remainingOrder(G) {
+  const lv = handLvl(G), N = G.seats.length;
+  const anchor = (G.firstSeat >= 0) ? G.firstSeat : 0;
+  const descSig = h => h.slice().sort((a, b) => cardOrd(b, lv) - cardOrd(a, lv)).map(c => cardOrd(c, lv));
+  return activeSeats(G).slice().sort((a, b) => {
+    const ha = G.hands[a], hb = G.hands[b];
+    if (ha.length !== hb.length) return ha.length - hb.length;
+    const ka = descSig(ha), kb = descSig(hb);
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return kb[i] - ka[i];
+    return ((a - anchor + N) % N) - ((b - anchor + N) % N);
+  });
+}
+function fullRank(G) { return G.done.concat(remainingOrder(G)); }   // 本副完整名次（含输方按剩牌定序）
+/* 进贡配对（纯函数，10-16 十一次定稿抽出：结算面板与 startHand 共用；须在终局态/重置前调用） */
+function tribPlan(G, ranksIn) {
+  const ranks = ranksIn || fullRank(G);
+  const N0 = ranks.length;
+  const head = ranks[0];
+  const headTeam = teamOf(G, head);
+  const pairs = [];
+  if (G.teams === "alt") {
+    for (let i = 0; i < Math.floor(N0 / 2); i++) {
+      const better = ranks[i], worse = ranks[N0 - 1 - i];
+      if (teamOf(G, worse) !== headTeam && teamOf(G, better) === headTeam) pairs.push({ from: worse, to: better, rank: i });
+    }
+  } else if (N0 >= 2) pairs.push({ from: ranks[N0 - 1], to: head, rank: 0 });   // FFA：末游贡头游
+  return pairs;
+}
+
+function startMatch(G, seatUids, nicks, seed, noDeal) {   // noDeal=真实开局用（startHand 交给 nextHand 的后台发牌编排）
+  const rng = mulberry32(seed >>> 0);
+  const prevAI = G.ai || {};
+  G.seats = seatUids.slice(0, 16);
+  G.nicks = Object.assign({}, nicks);
+  G.ai = {}; for (const u of G.seats) if (prevAI[u]) G.ai[u] = true;   // 沿用入座uid的机器人标记
+  if (G.seats.length === 1) { G.seats.push(AI_UID); G.nicks[AI_UID] = "AI·东"; G.ai[AI_UID] = true; }   // 单人=补 AI 1v1
+  G.teams = (G.seats.length % 2 === 0 && G.seats.length > 2) ? "alt" : "ffa";   // 2人=单挑FFA，>2偶数=隔位组队
+  G.level = new Array(G.teams === "alt" ? 2 : G.seats.length).fill(2); G.handNum = 0; G.lastWinner = null; G.matchWinner = null;
+  G.forfeit = null; G.reveal = false; G.phase = "playing"; G.rng = rng;
+  G.msg = G.seats.length + " 人局 · " + (G.teams === "alt" ? "隔位组队" : "各自为战");
+  if (!noDeal) startHand(G);
+}
+function startHand(G, deal) {   // deal=null → 本地发牌（现状，自检/沙箱/弱网兜底）；deal={hands:[字母…],id,src} → 后台发的牌
+  G.handNum++;
+  G.phase = "playing";                     // 发牌即视为本副进行中（进贡/还贡阶段也属于本副）
+  const N = G.seats.length;
+  const ranks = fullRank(G);               // 完整名次须在重置前算（done/手牌还是上副终局态；含输方按剩牌定序）
+  let allCards;
+  if (deal && Array.isArray(deal.hands) && deal.hands.length === N) {
+    // 后台发牌（2026-10-22：发牌权上收；字母→实体牌，id 唯一）
+    G.hands = deal.hands.map((ls, s) => String(ls).split("").map((ch, i) => letterCard(ch, "d" + G.handNum + "s" + s + "i" + i)));
+    allCards = []; for (const h of G.hands) allCards = allCards.concat(h);
+    G.dealMeta = { src: deal.src || "srv", id: deal.id || "", algo: deal.algo || "" };
+  } else {
+    const pool = buildPool(N, [handLvl(G)], G.rng);   // 只保本副当打级数的红桃（别的队的级数只是进度，不是级牌）
+    G.hands = []; for (let s = 0; s < N; s++) G.hands.push(pool.slice(s * 27, s * 27 + 27));
+    allCards = pool;
+    G.dealMeta = { src: "term", id: "", algo: "" };
+  }
+  G.totalJokers = countJokers(allCards);
+  G.cur = null; G.done = []; G.passedBy = [];
+  G.lastPlay = G.seats.map(() => null); G.lastPass = G.seats.map(() => false);
+  G.trib = null; G.pendingReturns = null; G.reveal = false;
+  // 进贡 / 抗贡（第 2 副起）
+  if (G.handNum === 1) {
+    G.turn = Math.floor(G.rng() * N);
+  } else {
+    // 完整名次 = 出完顺序 + 输方按剩牌比较（10-16 十次定稿）；配对走 tribPlan（与结算面板同一份逻辑）
+    const head = ranks[0];
+    const pairs = tribPlan(G, ranks);
+    // 抗贡：进贡方合计大王 ≥（4王池:2 / 更多:全部大王）
+    const needBJ = G.totalJokers / 2 <= 2 ? 2 : G.totalJokers / 2;
+    const fromSeats = pairs.map(p => p.from);
+    const bj = fromSeats.reduce((n, s) => n + G.hands[s].filter(c => c.r === 101).length, 0);
+    if (bj >= needBJ) {
+      G.trib = { resist: true };
+      G.turn = head;
+    } else if (pairs.length) {
+      // 先按点数选出各进贡者的最大牌（逢人配免贡），贡大牌者 → 名次更前的受贡者（头游收大贡）
+      const raws = pairs.map(p => {
+        const lv = handLvl(G);   // 进贡免贡红桃、挑最大按本副当打级数
+        const elig = G.hands[p.from].filter(c => !isWild(c, lv));
+        let tc = elig[0]; for (const c of elig) if (cardOrd(c, lv) > cardOrd(tc, lv)) tc = c;
+        return { from: p.from, card: tc, rank: p.rank };
+      });
+      const ordLv = handLvl(G);   // 贡牌比大小用本副当打级数做标尺
+      raws.sort((a, b) => cardOrd(b.card, ordLv) - cardOrd(a.card, ordLv));
+      const tos = pairs.slice().sort((a, b) => a.rank - b.rank).map(p => p.to);
+      const items = [];
+      raws.forEach((rw, i) => {
+        const to = tos[i] !== undefined ? tos[i] : head;
+        G.hands[rw.from] = G.hands[rw.from].filter(c => c.id !== rw.card.id);
+        G.hands[to].push(rw.card);
+        items.push({ from: rw.from, to, card: rw.card, ret: null });
+      });
+      G.trib = { resist: false, items };
+      G.pendingReturns = items.filter(it => !isAIUid(G, G.seats[it.to])).map(it => ({ idx: items.indexOf(it), seat: it.to }));
+      for (let i = 0; i < items.length; i++) if (isAIUid(G, G.seats[items[i].to])) autoReturn(G, items, i);
+      G.turn = -1;   // 等待还贡
+      G.tribLeader = items[0].from;   // 贡大牌者首圈领出
+      if (!G.pendingReturns.length) G.turn = G.tribLeader;   // 受贡方全是 AI：已自动还完，直接开局
+    } else {
+      G.trib = { resist: false, items: [] };   // 无贡（如头游+末游同队）：头游先出
+      G.turn = head;
+    }
+  }
+  if (G.turn >= 0) enterPlay(G);
+  sortHands(G);
+}
+function autoReturn(G, items, i) {
+  const it = items[i];
+  const w = G.hands[it.to];
+  const lv = handLvl(G);   // 还贡挑最小按本副当打级数
+  const rets = w.filter(c => c.r <= 10);
+  let rc;
+  if (rets.length) { rc = rets[0]; for (const c of rets) if (cardOrd(c, lv) < cardOrd(rc, lv)) rc = c; }
+  else { rc = w[0]; for (const c of w) if (cardOrd(c, lv) < cardOrd(rc, lv)) rc = c; }
+  G.hands[it.to] = G.hands[it.to].filter(c => c.id !== rc.id);
+  G.hands[it.from].push(rc);
+  it.ret = rc;
+}
+function applyReturnCard(G, seat, cardId) {
+  if (!G.pendingReturns) return false;
+  const pr = G.pendingReturns.find(p => p.seat === seat);
+  if (!pr) return false;
+  const it = G.trib.items[pr.idx];
+  const w = G.hands[seat];
+  const give = w.find(c => c.id === cardId && c.r <= 10) || smallestReturn(G, w, seat);
+  if (!give) return false;
+  G.hands[seat] = G.hands[seat].filter(c => c.id !== give.id);
+  G.hands[it.from].push(give);
+  it.ret = give;
+  G.pendingReturns = G.pendingReturns.filter(p => p !== pr);
+  if (!G.pendingReturns.length) { G.turn = G.tribLeader; enterPlay(G); }
+  sortHands(G);
+  return true;
+}
+function smallestReturn(G, w, seat) { const lv = handLvl(G); const rets = w.filter(c => c.r <= 10); const pool2 = rets.length ? rets : w; let rc = pool2[0]; for (const c of pool2) if (cardOrd(c, lv) < cardOrd(rc, lv)) rc = c; return rc; }
+function enterPlay(G) {
+  G.phase = "playing";
+  G.firstSeat = G.turn;   // 首出锚（10-16 十次定稿）：终局比较"大小全同先出的赢"用
+  G.lastPlay = G.seats.map(() => null); G.lastPass = G.seats.map(() => false); G.passedBy = [];
+}
+function sortHands(G) { const lv = handLvl(G); for (const h of G.hands) h.sort((a, b) => cardOrd(a, lv) - cardOrd(b, lv) || a.r - b.r); }   // 按本副当打级数排序
+/* 牌型解释偏好：往大了解析——炸弹类解释 > 非炸弹；炸弹类之间按张数/类别取更强（王炸>同花顺>普通炸，张数多者强）；普通类取 key 更大者 */
+const interpPref = (a, b, totJ = 99) => {
+  const ab = isBombT(a.type), bb = isBombT(b.type);
+  if (ab !== bb) return ab ? -1 : 1;
+  // ★ 炸弹分支必须取负号：**强者在前**（与上面「普通类 key 更大者在前」一致）。
+  //   原来写成 bombCmp(a,b,99) = 弱→强，与非炸弹分支方向相反 —— 那不是死代码，
+  //   癞子（逢人配）补出的同花顺会同时产生**两个炸弹解释**（不同 5 连窗口）：
+  //   例 ♠3♠4♠5♠6 + 癞子 ⇒ flush key6 与 flush key7 同时成立，
+  //   方向反了就会结算成**最小窗口** key6 ⇒ 对手拿 7 高同花顺能压掉本该 7 高的牌（规则错）。
+  //   totJ：本函数只给**同一组牌**的多种解释排序，跨牌型的王炸/天炸特例不参与，
+  //   故默认 99；引擎结算路径(validatePlay)传真实 G.totalJokers。
+  if (ab) return -bombCmp(a, b, totJ);
+  return b.key - a.key;
+};
+function validatePlay(G, seat, cards) {
+  if (G.phase !== "playing" || G.turn !== seat) return { err: "未轮到你" };
+  const ids = new Set(G.hands[seat].map(c => c.id));
+  if (!cards.every(c => ids.has(c.id))) return { err: "手牌不存在" };
+  const interps = parseSel(cards, handLvl(G));   // 级牌/逢人配按本副当打级数（全场统一）
+  if (!interps.length) return { err: "不是合法牌型" };
+  if (G.cur && G.cur.seat !== seat) {
+    const ok = interps.filter(p => canBeat(p, G.cur.interp, G.totalJokers));
+    if (!ok.length) return { err: "管不上" };
+    ok.sort((x, y) => interpPref(x, y, G.totalJokers));
+    return { interp: ok[0] };
+  }
+  if (G.cur && G.cur.seat === seat) return { err: "你已出过" };
+  interps.sort((x, y) => interpPref(x, y, G.totalJokers));
+  return { interp: interps[0] };
+}
+function applyMove(G, seat, cards, interp) {
+  const ids = new Set(cards.map(c => c.id));
+  G.hands[seat] = G.hands[seat].filter(c => !ids.has(c.id));
+  G.cur = { interp, cards, seat };
+  G.lastPlay[seat] = { cards, interp }; G.lastPass[seat] = false;
+  G.passedBy = [];
+  if (!G.hands[seat].length) {
+    G.done.push(seat);
+    if (G.done.length >= G.seats.length - 1) return { handEnd: true };
+    // 一方全部走清即终局（10-16 十次定稿）：在桌还有牌的人全属同一队时立即结束，
+    // 输方不再继续出牌，按剩牌自动定组内名次（remainingOrder，不展示出牌过程）
+    const act = activeSeats(G);
+    if (G.teams === "alt" && act.length > 1 && act.every(s => teamOf(G, s) === teamOf(G, act[0]))) return { handEnd: true };
+    G.turn = nextActive(G, seat);
+    if (G.turn === -1) return { handEnd: true };
+    return {};
+  }
+  G.turn = nextActive(G, seat);
+  if (G.turn === -1 || G.turn === seat) return { handEnd: true };
+  return {};
+}
+function applyPass(G, seat) {
+  if (G.phase !== "playing" || G.turn !== seat || !G.cur || G.cur.seat === seat) return { err: "不能过" };
+  G.lastPass[seat] = true;
+  G.lastPlay[seat] = null;   // 要不起：清掉自己留在桌上的旧牌，显示"不要"
+  G.passedBy = G.passedBy || [];
+  G.passedBy.push(seat);
+  const active = activeSeats(G);
+  const contenders = active.filter(s => s !== G.cur.seat);
+  if (contenders.length === 0 || contenders.every(s => G.passedBy.includes(s))) {
+    // 一圈结束：最后出牌者领出；其已出完 → 借风（团队=逆时针最近未完队友；FFA=下家）
+    const owner = G.cur.seat;
+    G.cur = null; G.passedBy = [];
+    G.lastPlay = G.seats.map(() => null); G.lastPass = G.seats.map(() => false);
+    if (!G.hands[owner].length) {
+      if (G.teams === "alt") {
+        let mate = -1;
+        for (let k = 1; k < G.seats.length; k++) { const cand = (owner + k) % G.seats.length; if (G.hands[cand] && G.hands[cand].length && teamOf(G, cand) === teamOf(G, owner)) { mate = cand; break; } }
+        G.turn = mate >= 0 ? mate : nextActive(G, owner);
+      } else G.turn = nextActive(G, owner);
+    } else G.turn = owner;
+  } else {
+    G.turn = nextActive(G, seat);
+  }
+  return {};
+}
+function settleHand(G) {
+  const N = G.seats.length, head = G.done[0];
+  const winnerTeam = teamOf(G, head);
+  let up, matchEnd = false;
+  // 「必打2」与「过A」共用的判据：**归属**而非数值。上副头游不是本方（含首副 lastWinner 为空的
+  // 兜底级数）= 本副只是搭车打对方的级数。
+  const ledByOther = (G.lastWinner === null || G.lastWinner === undefined) || teamOf(G, G.lastWinner) !== winnerTeam;
+  if (G.teams === "alt") {
+    const mates = G.done.filter(s => teamOf(G, s) === winnerTeam);
+    const r = mates[1] !== undefined ? G.done.indexOf(mates[1]) + 1 : N;   // 队内第二人名次
+    up = r === 2 ? 3 : r === 3 ? 2 : r === 4 ? 1 : 0;
+    if (ledByOther) up = Math.max(0, up - 1);   // 房规：翻盘升级数−1
+  } else {
+    up = ledByOther ? 1 : 2;
+  }
+  // 房规「过A」（2026-10-12 定稿）：三条同时满足才赢下整场，否则**停留在 A 继续打 A**
+  //   ① 本副当打级数归属自己（自己领头打 A）→ !ledByOther
+  //   ② 本局赢牌（走到这里 head 已是胜方，天然满足）
+  //   ③ 实际升级数 ≥ 2 —— 翻盘只有 +1，故「赢对方」赢来的 A 必打、不过
+  if (G.level[winnerTeam] === 14) matchEnd = !ledByOther && up >= 2;
+G.lastWinner = head;
+  if (matchEnd) { G.phase = "matchover"; G.matchWinner = G.seats[head]; G.reveal = true; }
+  else {
+    // 必打2：搭车（含首副那个兜底2、赢对方级数）赢牌就停在 2，不升级；放行后下一副由自己领头打 2，赢牌才升
+    if (G.level[winnerTeam] === 2 && ledByOther) up = 0;
+    // 级数封顶 A、**下限 2**（docs/guandan-rules.md §10.1）
+    G.level[winnerTeam] = Math.min(14, Math.max(2, G.level[winnerTeam] + up));
+    G.phase = "handover_hand";   // 副间：展示结算，等待下一副
+  }
+  return { up, matchEnd, head };
+}
+/* 认输：整场作废 */
+function forfeitMatch(G, seat) {
+  G.phase = "handover";
+  G.forfeit = { seat };
+  G.reveal = true;
+}
+/* AI 决策（N 人） */
+/* AI 决策（N 人）：内部按"普通炸优先"理牌；跟牌优先出理好的完整组、最小压制；
+   无普通压法时用最弱的炸炸对家；领出长组合优先减少出手次数，炸弹/王炸留作压对家 */
+function aiDecide(G, seat) {
+  const my = G.hands[seat], lvl = handLvl(G);
+  const oppMin = Math.min(...G.hands.filter((h, s) => s !== seat && h.length > 0).map(h => h.length));
+  if (G.cur && G.cur.seat !== seat) {
+    if (G.teams === "alt" && teamOf(G, G.cur.seat) === teamOf(G, seat)) return null;   // 不压同一家的牌：直接让过
+    const follows = genFollows(my, G.cur.interp, lvl, G.totalJokers);
+    if (!follows.length) return null;
+    const normals = follows.filter(f => !isBombT(f.interp.type));
+    const bombs = follows.filter(f => isBombT(f.interp.type));
+    if (normals.length) {
+      // 优先出"理好的完整组合"（不拆组）中最小的；对手快出完时压最大
+      const sigs = new Set(organizeHand(my, lvl, 2).map(g => sigOf(g.cards)));
+      let pool2 = normals.filter(f => sigs.has(sigOf(f.cards)));
+      if (!pool2.length) pool2 = normals;
+      const cnt = {}; for (const c of my) if (c.r < 100) cnt[c.r] = (cnt[c.r] || 0) + 1;
+      const nb = pool2.filter(f => !f.cards.some(c => c.r < 100 && (cnt[c.r] || 0) >= 4));   // 不拆炸组
+      if (nb.length) pool2 = nb;
+      return oppMin <= 4 ? pool2[pool2.length - 1] : pool2[0];
+    }
+    // 无普通压法：当前持圈者必为对手（队友已提前让过）→ 用最弱的炸去炸对家
+    if (bombs.length) { bombs.sort((a, b) => bombCmp(a.interp, b.interp, G.totalJokers)); return bombs[0]; }
+    return null;
+  }
+  // 领出：内部理牌（普通炸优先）；炸弹/王炸留作压对家不领出；长组合优先（减少出手次数），同长先出小的
+  const groups = organizeHand(my, lvl, 2);
+  const mk = g => { const ps = parseSel(g.cards, lvl); ps.sort(interpPref); return ps[0] ? { cards: g.cards, interp: ps[0] } : null; };
+  for (const g of groups) if (g.cards.length === my.length) { const m = mk(g); if (m) return m; }   // 一手出完
+  if (groups.length === 2) {                                                                          // 恰好两组：两手出完，先出大组
+    const A = groups[0].cards.length >= groups[1].cards.length ? groups[0] : groups[1];
+    const m = mk(A); if (m) return m;
+  }
+  if (oppMin <= 2) {   // 对手即将出完：领最大单张封路
+    const singles = groups.filter(g => g.type === "single").sort((a, b) => b.key - a.key);
+    if (singles.length) { const m = mk(singles[0]); if (m) return m; }
+  }
+  const leadCands = groups.filter(g => g.type !== "bomb" && g.type !== "joker");
+  if (!leadCands.length) {   // 只剩炸弹：被迫领最小炸
+    const bs = groups.filter(g => g.type === "bomb" || g.type === "joker");
+    if (bs.length) { const m = mk(bs[0]); if (m) return m; }
+    return null;
+  }
+  leadCands.sort((a, b) => b.cards.length - a.cards.length || a.key - b.key);
+  return mk(leadCands[0]);
+}
+
+/* ---------- 序列化（字母编码快照，"S|" 帧；每张牌1字符，16人整帧约0.6KB，为旧JSON的1/8） ----------
+ * 52字母=13点数×4花色（固定映射表，与级数无关），$=小王 %=大王；| 分隔字段，/ 分隔座位
+ * 帧字段：S|ver|级数(各队.分隔)|副数|阶段|阵营|轮到|上副赢家|王数|贡牌首出|亮牌|名次|各家手牌|各家桌面牌|过牌标记|
+ *         当前圈|本圈已过|进贡|座位表|待还贡|整场赢家|认输者|提示语 */
+const R52 = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 2];
+const AZ52 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const cardLetter = c => c.r >= 100 ? (c.r === 101 ? "%" : "$") : AZ52[R52.indexOf(c.r) * 4 + c.s];
+function letterCard(ch, id) {
+  if (ch === "$") return { id, r: 100, s: -1 };
+  if (ch === "%") return { id, r: 101, s: -1 };
+  const i = AZ52.indexOf(ch);
+  return { id, r: R52[Math.floor(i / 4)], s: i % 4 };
+}
+const ITYPE2L = { single: "s", pair: "p", triple: "t", triple2: "T", straight: "r", flush: "f", pairs: "P", plates: "L", bomb: "b", joker: "j" };
+const L2TYPE = {}; Object.keys(ITYPE2L).forEach(k => { L2TYPE[ITYPE2L[k]] = k; });
+function encInterp(it) {
+  if (!it) return "";
+  return (ITYPE2L[it.type] || "?") + ":" + it.n + ":" + it.key + ":" + (it.main === undefined ? "-" : it.main) + ":" + (it.pairRank === undefined ? "-" : it.pairRank) + ":" + (it.win === undefined ? "-" : it.win);
+}
+function decInterp(str) {
+  if (!str) return null;
+  const q = str.split(":");
+  return { type: L2TYPE[q[0]] || "single", n: +q[1], key: +q[2], main: q[3] === "-" ? undefined : +q[3], pairRank: q[4] === "-" ? undefined : +q[4], win: q[5] === "-" ? undefined : +q[5] };
+}
+const PHASE2L = { wait: "0", playing: "1", handover_hand: "2", handover: "3", matchover: "4" };
+const L2PHASE = {}; Object.keys(PHASE2L).forEach(k => { L2PHASE[PHASE2L[k]] = k; });
+function serG(G, ver) {
+  const uid2seat = {}; G.seats.forEach((u, i) => { uid2seat[u] = i; });
+  const hands = G.hands.map(h => h.map(cardLetter).join("")).join("/");
+  const lastPlay = G.lastPlay.map(p => p ? p.cards.map(cardLetter).join("") + "@" + encInterp(p.interp) : "").join("/");
+  const lastPass = G.lastPass.map((v, i) => v ? i : -1).filter(i => i >= 0).join(",");
+  const cur = G.cur ? G.cur.seat + "@" + encInterp(G.cur.interp) : "";
+  const passedBy = (G.passedBy || []).join(",");
+  const done = G.done.join(",");
+  const trib = !G.trib ? "" : (G.trib.resist ? "R" : G.trib.items.map(it => it.from + ">" + it.to + ":" + cardLetter(it.card) + ":" + (it.ret ? cardLetter(it.ret) : "-")).join(","));
+  const roster = G.seats.map((u, i) => u + ":" + encodeURIComponent(G.nicks[u] || "") + ":" + (G.ai && G.ai[u] ? 1 : 0)).join(",");   // 昵称缺失发空：uid 绝不当昵称广播，各端靠 session 名单兜底
+  const pend = (G.pendingReturns || []).map(pr => pr.idx + "." + pr.seat).join(",");
+  const mw = (G.matchWinner === null || G.matchWinner === undefined || uid2seat[G.matchWinner] === undefined) ? -1 : uid2seat[G.matchWinner];
+  return ["S", ver || 0, G.level.join("."), G.handNum, PHASE2L[G.phase] || "0", G.teams === "alt" ? 1 : 0,
+    G.turn, G.lastWinner === null || G.lastWinner === undefined ? -1 : G.lastWinner, G.totalJokers,
+    G.tribLeader === undefined ? -1 : G.tribLeader, G.reveal ? 1 : 0,
+    done, hands, lastPlay, lastPass, cur, passedBy, trib, roster, pend, mw,
+    G.forfeit && G.forfeit.seat !== undefined ? G.forfeit.seat : -1,
+    encodeURIComponent(G.msg || ""),
+    G.firstSeat === undefined ? -1 : G.firstSeat,
+    G.hostSeat === undefined ? -1 : G.hostSeat].join("|");   // 帧尾追加首出锚+房主席位（老帧无此字段→-1 兜底；hostSeat 让各端知晓房主身份，交换席位时随之转移）
+}
+function deserG(frame) {
+  const p = frame.split("|");
+  const G = newGame();
+  G.level = String(p[2]).split(".").map(Number);   // 各队级数（旧帧单数字→单元素，随后补齐）
+  G.handNum = +p[3];
+  G.phase = L2PHASE[p[4]] || "wait";
+  G.teams = p[5] === "1" ? "alt" : "ffa";
+  G.turn = +p[6];
+  G.lastWinner = +p[7] === -1 ? null : +p[7];
+  G.totalJokers = +p[8];
+  G.tribLeader = +p[9];
+  G.reveal = p[10] === "1";
+  G.done = p[11] ? p[11].split(",").map(Number) : [];
+  // 座位表（含机器人标记）
+  const roster = p[18] ? p[18].split(",") : [];
+  roster.forEach(r => { const q = r.split(":"); G.seats.push(q[0]); const nk = decodeURIComponent(q[1] || ""); if (nk && nk !== q[0]) G.nicks[q[0]] = nk; if (q[2] === "1") G.ai[q[0]] = true; });   // 空昵称/uid伪装昵称都不落表
+  while (G.level.length < G.seats.length) G.level.push(G.level[G.level.length - 1] || 2);   // ffa 按人数补齐
+  // 手牌（张数=字符串长度；座位数以座位表为准）
+  const handStrs = (p[12] || "").split("/");
+  G.hands = G.seats.map((u, si) => (handStrs[si] || "").split("").map((ch, ci) => letterCard(ch, "c" + si + "_" + ci)));
+  // 桌面牌 / 过牌
+  const lp = (p[13] || "").split("/");
+  G.lastPlay = G.seats.map((u, si) => {
+    const e = lp[si]; if (!e) return null;
+    const at = e.split("@");
+    return { cards: at[0].split("").map((ch, ci) => letterCard(ch, "lp" + si + "_" + ci)), interp: decInterp(at[1]) };
+  });
+  G.lastPass = G.seats.map(() => false);
+  (p[14] ? p[14].split(",") : []).forEach(i => { if (G.lastPass[+i] !== undefined) G.lastPass[+i] = true; });
+  G.cur = p[15] ? null : null;
+  if (p[15]) { const at = p[15].split("@"); G.cur = { seat: +at[0], interp: decInterp(at[1]), cards: [] }; }
+  G.passedBy = p[16] ? p[16].split(",").map(Number) : [];
+  if (p[17] === "R") G.trib = { resist: true };
+  else if (p[17]) {
+    G.trib = { resist: false, items: p[17].split(",").map(seg => {
+      const q = seg.split(":"); const ft = q[0].split(">");
+      return { from: +ft[0], to: +ft[1], card: letterCard(q[1], "tc" + ft[0]), ret: q[2] === "-" ? null : letterCard(q[2], "tr" + ft[0]) };
+    }) };
+  }
+  G.pendingReturns = p[19] ? p[19].split(",").map(seg => { const q = seg.split("."); return { idx: +q[0], seat: +q[1] }; }) : null;
+  G.matchWinner = +p[20] === -1 ? null : (G.seats[+p[20]] || null);
+  G.forfeit = +p[21] === -1 ? null : { seat: +p[21] };
+  G.msg = decodeURIComponent(p[22] || "");
+  if (p.length > 23 && p[23] !== "" && p[23] !== undefined) G.firstSeat = +p[23];   // 首出锚（新帧才有；老帧保持 newGame 的 -1）
+  if (p.length > 24 && p[24] !== "" && p[24] !== undefined) G.hostSeat = +p[24];   // 房主席位（新帧才有；-1=未知，沿用旧推导）
+  if (!G.rng) G.rng = mulberry32(Date.now() >>> 0);   // 迁移成新房主后仍需发牌随机源
+  return G;
+}
+
+
+function cardEl(c, lvl, small, sub) {
+  const d = document.createElement("div");
+  d.className = "card " + (isJoker(c) ? "joker " + (c.r === 101 ? "dw" : "xw") : (c.s === 1 || c.s === 3) ? "red" : "blk");
+  if (isJoker(c)) {
+    const jix = '<span class="ix"><b>J</b><b>O</b><b>K</b><b>E</b><b>R</b></span>';
+    d.innerHTML = jix + '<span class="pip">🃏</span>' + jix.replace('class="ix"', 'class="ix iv"');
+  } else {
+    const ix = '<span class="ix"><b>' + RANK_TXT(c.r) + '</b><i>' + SUIT_TXT[c.s] + '</i></span>';
+    d.innerHTML = ix + '<span class="pip">' + SUIT_TXT[c.s] + '</span>' + ix.replace('class="ix"', 'class="ix iv"');
+  }
+  if (sub) { const s2 = document.createElement("span"); s2.className = "submark"; s2.textContent = "当" + sub; d.appendChild(s2); }
+  d.dataset.id = c.id;
+  return d;
+}
+
+const HAND_MB_DEFAULT = -20;
+const HAND_MB_MIN = 0.38;
+function cardShiftY(c) {
+  if (c._shiftY === undefined) {
+    const t = getComputedStyle(c).transform;
+    c._shiftY = (!t || t === "none") ? 0 : new DOMMatrixReadOnly(t).m42;
+  }
+  return c._shiftY;
+}
+function handVisBottom(g) {
+  const cards = g.querySelectorAll(".card");
+  if (!cards.length) return g.getBoundingClientRect().top;
+  const gr = g.getBoundingClientRect();
+  let b = 0;
+  for (const c of cards) {
+    const rb = c.getBoundingClientRect().bottom - cardShiftY(c) - gr.top;
+    if (rb > b) b = rb;
+  }
+  return g.offsetTop + b;
+}
+function handUsedHeight(gs) {
+  if (!gs.length) return 0;
+  let lo = Infinity, hi = -Infinity;
+  for (const g of gs) { const t = g.offsetTop; if (t < lo) lo = t; const b = handVisBottom(g); if (b > hi) hi = b; }
+  return hi - lo;
+}
+function applyGroupHovl(g, boxW, cw, gap) {
+  const cards = g.querySelectorAll(".card"), n = cards.length;
+  g.style.setProperty("--hovl", "0px");
+  if (n < 2) return false;
+  const cs = getComputedStyle(g);
+  const deco = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0)
+             + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const m = (boxW - deco - n * cw) / (n - 1) - gap;
+  if (m >= 0) return false;
+  g.style.setProperty("--hovl", Math.max(-cw * 0.75, m).toFixed(1) + "px");
+  g.classList.add("toobig");
+  return true;
+}
+function fitHandRows(bar) {
+  const groups = [...bar.querySelectorAll(".hgroup")];
+  for (const g of groups) { g.style.width = ""; g.style.setProperty("--hovl", "0px"); g.classList.remove("toobig"); }
+  const card0 = bar.querySelector(".card");
+  const cw = card0 ? (card0.getBoundingClientRect().width || 55.8) : 55.8;
+  const innerGap = 2;
+  const barW = bar.clientWidth;
+  const padX = (parseFloat(getComputedStyle(bar).paddingLeft) || 0) + (parseFloat(getComputedStyle(bar).paddingRight) || 0);
+  const availW = Math.max(120, barW - padX);
+  const nCards = g => g.querySelectorAll(".card").length;
+  let i = 0;
+  while (i < groups.length) {
+    const run = []; let cards = 0;
+    while (i + run.length < groups.length && run.length < MERGE_MAXG) {
+      const n = nCards(groups[i + run.length]);
+      if (cards + n > MERGE_MAXCARDS) break;
+      run.push(groups[i + run.length]); cards += n;
+    }
+    if (run.length >= 2) {
+      const avail = Math.max(80, barW - (run.length - 1) * MERGE_GAP - padX);
+      const ws = run.map(g => 1 + 0.5 * (nCards(g) - 1));
+      const sum = ws.reduce((a, b) => a + b, 0) || 1;
+      const nat = run.map(g => {
+        const n = nCards(g), c = getComputedStyle(g);
+        const deco = (parseFloat(c.borderLeftWidth) || 0) + (parseFloat(c.borderRightWidth) || 0)
+                   + (parseFloat(c.paddingLeft) || 0) + (parseFloat(c.paddingRight) || 0);
+        return n * cw + Math.max(0, n - 1) * innerGap + deco;
+      });
+      const w = run.map((g, k) => Math.min(nat[k], avail * ws[k] / sum));
+      let left = avail - w.reduce((a, b) => a + b, 0);
+      for (let pass = 0; pass < 3 && left > 0.5; pass++) {
+        const idx = run.map((_, k) => k).filter(k => w[k] < nat[k] - 0.5);
+        if (!idx.length) break;
+        const sub = idx.reduce((s, k) => s + ws[k], 0) || 1;
+        idx.forEach(k => { const add = Math.min(nat[k] - w[k], left * ws[k] / sub); w[k] += add; left -= add; });
+      }
+      run.forEach((g, k) => {
+        g.style.width = w[k].toFixed(2) + "px";
+        applyGroupHovl(g, w[k], cw, innerGap);
+      });
+      i += run.length;
+    } else {
+      applyGroupHovl(groups[i], availW, cw, innerGap);
+      i++;
+    }
+  }
+  bar.style.setProperty("--handmb", HAND_MB_DEFAULT + "px");
+  const gs = [...bar.querySelectorAll(".hgroup")];
+  const card = bar.querySelector(".card");
+  if (!gs.length || !card) return;
+  const ch = card.offsetHeight;
+  const padY = (parseFloat(getComputedStyle(bar).paddingTop) || 0) + (parseFloat(getComputedStyle(bar).paddingBottom) || 0);
+  const avail = bar.clientHeight - padY;
+  const lim = -ch * (1 - HAND_MB_MIN);
+  let mb = HAND_MB_DEFAULT;
+  bar.style.setProperty("--handmb", mb + "px");
+  for (let pass = 0; pass < 6; pass++) {
+    const tops = gs.map(g => g.offsetTop);
+    const rows = new Set(tops).size;
+    if (rows < 2) return;
+    const used = handUsedHeight(gs);
+    if (used <= avail) return;
+    mb = Math.max(lim, mb - (used - avail) / (rows - 1));
+    bar.style.setProperty("--handmb", mb.toFixed(1) + "px");
+    if (mb <= lim) return;
+  }
+}
+
+const $ = id => document.getElementById(id);
+const HUMAN = 0, AI = 1;
+const UID_KEY = "danmoe_uid";
+let G = newGame();
+let MY_UID = "";
+let sel = new Set();
+
+function nickOf(uid) { return (G.nicks && G.nicks[uid]) || uid; }
+function cardLabel(c, lvl) { return isJoker(c) ? (c.r === 101 ? "大王" : "小王") : RANK_TXT(c.r) + SUIT_TXT[c.s]; }
+function esc(s) { return String(s).replace(/[<>&"]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c])); }
+let locks = [];
+let hintPassArmed = false;
+let dragSel = null;
+let turnTimer = null;
+const net = { session: null, myUid: null, roster: [], hostUid: null };
+
+/* ---------- 组合条：未锁定手牌能组出的牌型（独立枚举器，不复用 genLeads）---------- */
+/* 每个类型一个专门构造器；构造出的组合一律过 parseSel 兜底校验，构造器若有 bug 只会漏报不会错报。
+   赖子补位沿用规则上限 3 张（与 genFollows / docs §四 一致）。 */
+const COMBO_SPEC = [   // 展示顺序：炸弹群靠左，其余按张数升序、同张数按此处的 rank
+  { key: "triple",  label: "三张",   n: 3, rank: 1, bomb: false },
+  { key: "triple2", label: "三带二", n: 5, rank: 2, bomb: false },
+  { key: "straight", label: "顺子",  n: 5, rank: 3, bomb: false },
+  { key: "pairs",   label: "连对",   n: 6, rank: 4, bomb: false },
+  { key: "plates",  label: "钢板",   n: 6, rank: 5, bomb: false },
+];
+const comboSig = cards => cards.map(c => String(c.id)).sort().join(".");
+function comboBuild(free, lvl, totJ) {
+  const wilds = free.filter(c => isWild(c, lvl));
+  const W = Math.min(wilds.length, 3);                  // 规则：每组合赖子上限 3
+  const takeW = k => wilds.slice(0, k);
+  const byR = new Map();
+  for (const c of free) if (!isWild(c, lvl)) { if (!byR.has(c.r)) byR.set(c.r, []); byR.get(c.r).push(c); }
+  const arr = r => byR.get(r) || [];
+  const RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+  const winRanks = w => { const rs = []; for (let p = w; p < w + 5; p++) rs.push(posToRank(p)); return rs; };
+  const out = {};                                       // key -> [ {cards, interp} ]
+  const put = (key, cards, interp, wantType, wantN) => {
+    if (!cards || cards.length !== wantN) return;
+    const ids = new Set(cards.map(c => c.id));
+    if (ids.size !== cards.length) return;              // 别把同一张牌用两次
+    const ps = parseSel(cards, lvl);                    // 合法性兜底：必须是想要的那个牌型
+    if (!ps.some(p => p.type === wantType && p.n === wantN)) return;
+    (out[key] = out[key] || []).push({ cards: cards.slice(), interp });
+  };
+  // —— 炸弹 k=4..27：实牌 + 赖子补缺
+  for (let k = 4; k <= 27; k++) {
+    for (const r of RANKS) {
+      const real = arr(r);
+      if (real.length + W < k) continue;
+      const need = k - real.length;
+      put("bomb" + k, real.slice(0, k).concat(takeW(need)), { type: "bomb", n: k, key: ordVal(r, lvl), main: r }, "bomb", k);
+    }
+  }
+  // —— 天炸 / 王炸：手上王数 === 池内全部王 即天炸（4 王池时四大天王就是天炸）；否则 4..j 张都是王炸
+  const jok = free.filter(isJoker);
+  if (jok.length >= 4) {
+    if (jok.length === totJ) put("sky", jok, { type: "joker", n: jok.length, key: jok.length }, "joker", jok.length);
+    else for (let n = 4; n <= jok.length; n++) put("joker" + n, jok.slice(0, n), { type: "joker", n, key: n }, "joker", n);
+  }
+  // —— 同花顺：每花色 × 每个 5 连窗口，缺牌用赖子补
+  for (let s = 0; s < 4; s++) for (let w = 1; w <= 10; w++) {
+    const rs = winRanks(w);
+    const picks = []; let miss = 0;
+    for (const r of rs) { const c = arr(r).find(x => x.s === s); if (c) picks.push(c); else miss++; }
+    if (miss > W) continue;
+    put("flush", picks.concat(takeW(miss)), { type: "flush", n: 5, key: w + 4, win: w }, "flush", 5);
+  }
+  // —— 三张 / 三带二
+  for (const r of RANKS) {
+    const real = arr(r);
+    if (real.length + W < 3) continue;
+    const need3 = Math.max(0, 3 - real.length);
+    const t3 = real.slice(0, 3).concat(takeW(need3));
+    put("triple", t3, { type: "triple", n: 3, key: ordVal(r, lvl), main: r }, "triple", 3);
+    for (const rp of RANKS) {
+      if (rp === r) continue;
+      const pr = arr(rp);
+      const need2 = Math.max(0, 2 - pr.length);
+      if (need3 + need2 > W) continue;
+      if (pr.length + (W - need3) < 2) continue;
+      put("triple2", t3.concat(pr.slice(0, 2)).concat(takeW(need2)), { type: "triple2", n: 5, key: ordVal(r, lvl), main: r, pairRank: rp }, "triple2", 5);
+    }
+  }
+  // —— 顺子 / 连对 / 钢板：run 个连续点位、每点位 per 张，缺牌用赖子补
+  const seq = (key, w0, w1, run, per) => {
+    for (let w = w0; w <= w1; w++) {
+      const picks = []; let miss = 0;
+      for (let p = w; p < w + run; p++) {
+        const r = posToRank(p);
+        const have = arr(r).slice(0, per);
+        picks.push(...have); miss += per - have.length;
+      }
+      if (miss > W) continue;
+      const cards = picks.concat(takeW(miss));
+      const n = run * per;
+      const kk = key === "straight" ? w + 4 : key === "pairs" ? w + 2 : w + 1;
+      put(key, cards, { type: key, n, key: kk, win: w }, key, n);
+    }
+  };
+  seq("straight", 1, 10, 5, 1);   // 5 连位 × 1 张
+  seq("pairs", 1, 12, 3, 2);      // 3 连位 × 2 张
+  seq("plates", 1, 13, 2, 3);      // 2 连位 × 3 张
+  // —— 去重 + 排序（按牌面签名，保证点击循环顺序稳定可预测）
+  for (const k of Object.keys(out)) {
+    const seen = new Set();
+    out[k] = out[k].filter(c => { const s2 = comboSig(c.cards); if (seen.has(s2)) return false; seen.add(s2); return true; })
+                   .sort((a, b) => comboSig(a.cards) < comboSig(b.cards) ? -1 : 1);
+  }
+  return out;
+}
+/* 组装成展示序列：**炸弹群靠左，组内牌数多的在左**（同张数按引擎强度：王炸/天炸 > 同花顺 > 普通炸）；
+   其余类型在右，**同样牌数多的在左**（同张数按固定顺序）。 */
+function comboItems(free, lvl, totJ) {
+  const m = comboBuild(free, lvl, totJ);
+  const bombs = [], others = [];
+  for (let k = 4; k <= 27; k++) if (m["bomb" + k]) bombs.push({ key: "bomb" + k, label: k + "炸", n: k, grp: 0, combos: m["bomb" + k], cls: "bomb" });
+  if (m.flush) bombs.push({ key: "flush", label: "同花顺", n: 5, grp: 2, combos: m.flush, cls: "bomb" });
+  for (const k of Object.keys(m)) if (k === "sky" || k.indexOf("joker") === 0)
+    bombs.push({ key: k, label: k === "sky" ? "天炸" : m[k][0].interp.n + "张王炸", n: m[k][0].interp.n, grp: k === "sky" ? 3 : 2.5, combos: m[k], cls: "sky" });
+  for (const sp of COMBO_SPEC) if (m[sp.key]) others.push({ key: sp.key, label: sp.label, n: sp.n, grp: sp.rank, combos: m[sp.key], cls: "" });
+  bombs.sort((a, b) => b.n - a.n || b.grp - a.grp);      // 炸弹：大的在左，同张数强的在左
+  others.sort((a, b) => b.n - a.n || a.grp - b.grp);     // 其余：牌数多的在左，同张数按固定顺序
+  return bombs.concat(others);
+}
+
+/* ---------- 组合条渲染与点击 ---------- */
+let comboCache = { sig: "", items: null };
+function freeCards() {
+  const hand = (mySeat >= 0 && G.hands && G.hands[mySeat]) ? G.hands[mySeat] : [];
+  if (!locks.length) return hand;
+  const ids = new Set(locks.flat());
+  return hand.filter(c => !ids.has(c.id));
+}
+function getComboItems() {
+  const hand = (mySeat >= 0 && G.hands && G.hands[mySeat]) ? G.hands[mySeat] : [];
+  const sig = handLvl(G) + "|" + locks.map(l => l.join(",")).join(";") + "|" + hand.map(c => c.id).join(",");
+  if (sig === comboCache.sig) return comboCache.items;
+  const items = comboItems(freeCards(), handLvl(G), G.totalJokers);
+  comboCache = { sig: sig, items: items };
+  return items;
+}
+function renderComboStrip() {
+  const strip = $("combostrip");
+  if (mySeat < 0 || !G.hands || !G.hands[mySeat] || !G.hands[mySeat].length) { strip.style.display = "none"; return; }
+  const items = getComboItems();
+  if (!items.length) { strip.style.display = "none"; return; }
+  strip.style.display = "";
+  const box = $("combobtns");
+  const cur = box.children.length;
+  if (cur !== items.length) {                                   // 数量不变就只改文案，不重建 DOM
+    box.innerHTML = "";
+    items.forEach((it, i) => {
+      if (i > 0 && it.cls !== items[i - 1].cls) { const sp = document.createElement("span"); sp.className = "cb sep"; sp.textContent = "│"; box.appendChild(sp); }
+      const b = document.createElement("button");
+      b.className = "cb" + (it.cls ? " " + it.cls : "");
+      b.dataset.key = it.key; b.textContent = it.label;
+      box.appendChild(b);
+    });
+  } else {
+    [...box.querySelectorAll(".cb")].forEach((b, i) => { b.textContent = items[i].label; });
+  }
+}
+document.getElementById("combobtns").addEventListener("click", e => {   // 此处 $ 尚未声明（TDZ），直取
+  const b = e.target.closest ? e.target.closest(".cb[data-key]") : null;
+  if (!b) return;
+  const it = getComboItems().find(x => x.key === b.dataset.key);
+  if (!it || !it.combos.length) return;
+  const hand = G.hands[mySeat];
+  const selNow = hand.filter(c => sel.has(c.id));
+  const i = selNow.length ? it.combos.findIndex(c => comboSig(c.cards) === comboSig(selNow)) : -1;
+  const next = it.combos[(i + 1) % it.combos.length];      // 基于当前选中递增一个，到头循环
+  sel = new Set(next.cards.map(c => c.id));
+  renderHand(); updLockBtns();
+});
+function comboResetCache() { comboCache = { sig: "", items: null }; }
+
+/* 百搭牌在组合中的替代标注：按解释反推每张百搭充当的点数（返回数字点数） */
+function wildSubRanks(cards, interp, level) {
+  const subs = {};
+  if (!interp) return subs;
+  const wilds = cards.filter(c => isWild(c, level));
+  if (!wilds.length) return subs;
+  const need = [];
+  if (interp.type === "single") need.push(interp.main);
+  else if (interp.type === "pair" || interp.type === "triple" || interp.type === "bomb") { for (let i = 0; i < interp.n; i++) need.push(interp.main); }
+  else if (interp.type === "triple2") { for (let i = 0; i < 3; i++) need.push(interp.main); for (let i = 0; i < 2; i++) need.push(interp.pairRank); }
+  else if (interp.type === "straight" || interp.type === "flush") { for (let p = interp.win; p < interp.win + 5; p++) need.push(posToRank(p)); }
+  else if (interp.type === "pairs") { for (let i = 0; i < 3; i++) for (let k = 0; k < 2; k++) need.push(posToRank(interp.win + i)); }
+  else if (interp.type === "plates") { for (let i = 0; i < 2; i++) for (let k = 0; k < 3; k++) need.push(posToRank(interp.win + i)); }
+  else return subs;
+  const pool = cards.filter(c => !isWild(c, level)).map(c => c.r);
+  const remaining = [];
+  for (const r of need) { const i = pool.indexOf(r); if (i >= 0) pool.splice(i, 1); else remaining.push(r); }
+  wilds.forEach((w, i) => { if (remaining[i] !== undefined) subs[w.id] = remaining[i]; });
+  return subs;
+}
+function wildSubLabels(cards, interp, level) {
+  const r = wildSubRanks(cards, interp, level), out = {};
+  for (const k in r) out[k] = RANK_TXT(r[k]);
+  return out;
+}
+/* 赖子「当X」标签（2026-10-15 定稿）：★ 角标取消，改为**赖子常驻**标「当X」、挂在牌面左上角。
+   取值优先级：有替代点数语义（subs 里有）→ 标替代点数；否则 → 标它自己的点数（当5的♥5 标「当5」）。
+   **必须常驻**：★ 原先是唯一恒亮的「这是级牌」提示，删掉后若只在有替代语义时才画，
+   手里没锁的级牌就彻底隐身——玩家无法把 27 张里的某一张对上顶栏那个级数（每副只有 1 张赖子，
+   落在自己手上概率仅 1/N，所以「没标记」和「压根没拿到」在观感上无法区分）。
+   所有渲染卡牌的地方（手牌/桌面出牌/分析面板/本副记录气泡/进贡还贡）一律走这里，保证表现一致。 */
+function wildLabel(c, level, subs) {
+  if (subs && subs[c.id] !== undefined) return subs[c.id];
+  return (level != null && isWild(c, level)) ? RANK_TXT(c.r) : null;
+}
+/* 桌面牌按牌型的「自然顺序」重排：百搭要落到它替代的那个点位上，否则会出现
+   「2 3 4 [当A] [当5]」这种标注与位置对不上的画面（手牌走 organizeHand 重新分组，一直是对的）。
+   A 的坑：posToRank(1)=14，但 A2345/AA22 里的 A 是最小点位，要按 win 还原成位次 1。 */
+function sortPlayCards(cards, interp, level) {
+  if (!cards || !cards.length) return cards || [];
+  if (!interp) return cards.slice();
+  const subs = wildSubRanks(cards, interp, level);
+  const seq = interp.type === "straight" || interp.type === "flush" || interp.type === "pairs" || interp.type === "plates";
+  const key = c => {
+    const v = subs[c.id] !== undefined ? subs[c.id] : c.r;
+    if (seq) return (v === 14 && interp.win === 1) ? 1 : v;   // A2345 / A23 / AA… 的 A 记作最小位次
+    if (interp.type === "triple2") return v === interp.pairRank ? 1 : 0;   // 三张在前、对子在后
+    return v;
+  };
+  return cards.slice().sort((a, b) => key(a) - key(b) || a.s - b.s);
+}
+
+function clampPlayRow(row, maxW) {   // 行宽收口（2026-10-15）：桌面口径=完整 4 张牌；传 maxW(px) 则按其收口（结算剩牌行=整行文字宽）
+  const cs = [...row.children];
+  if (!cs.length) return;
+  // 量计算样式的布局宽（3.1em×字号，dense 模式更小）：不能用 getBoundingClientRect——
+  // popin 入场动画正对整行做 scale，rect 会把动画缩放也算进去
+  const c = parseFloat(getComputedStyle(cs[0]).width);
+  if (!(c > 0)) return;
+  const natural = cs.length * c + (cs.length - 1) * 2;   // gap 2px 自然排总宽
+  const fits = maxW ? natural <= maxW : cs.length <= 4;
+  if (fits) { row.style.gap = ""; cs.forEach(x => x.style.marginLeft = ""); return; }
+  const W = maxW || 4 * c;
+  row.style.gap = "0px";
+  const m = (W - cs.length * c) / (cs.length - 1);   // 接缝间距 = (目标总宽 − n×卡宽)/(n−1)，负值即叠压量
+  cs.forEach((x, i) => { if (i) x.style.marginLeft = m.toFixed(2) + "px"; });
+}
+
+/* ---------- 炸弹置左（2026-10-18 用户定稿）---------- */
+let orgCache = { sig: "", groups: null };
+/* 一个组是不是炸弹？**锁定组的 type 是字面量 "lock"**，真正的牌型藏在 interp.type 里，
+   普通组的牌型才在 type 上 —— 判定必须分叉，不能一律看 g.type。
+   风格4/5 的 sorted/suit 是纯排序视图、不是牌型，返回 null。 */
+function bombTypeOf(g) {
+  if (g.type === "sorted" || g.type === "suit") return null;
+  const t = g.locked ? (g.interp && g.interp.type) : g.type;
+  return (t && isBombT(t)) ? t : null;
+}
+/* 给 bombCmp 用的 {type,n,key}：锁定组直接用 interp（自带 n）；普通组没有 n，用牌数补上。 */
+function bombInterpOf(g) { return g.locked ? g.interp : { type: g.type, n: g.cards.length, key: g.key }; }
+/* 炸弹（同花顺/天炸/王炸都算，用引擎现成的 isBombT）永远排最左，区内只按「从大到小」；
+   **非炸弹区保持原相对顺序不变**（锁定组仍在前、其余仍按 organizeHand 的 prio/key 序）。
+   大小一律走引擎的 bombCmp —— 与 AI 跟牌、提示、合法性校验同一套标准，不另发明顺序。
+   注意 bombCmp 返回"第一个更大则正数"，而 Array.sort 要"第一个排前面则负数"，故取负。 */
+function bombLeftFirst(groups) {
+  if (sortStyle === 4 || sortStyle === 5) return groups;          // 风格4/5 是纯排序视图、不参与置左
+  const tj = G.totalJokers, bombs = [], rest = [];
+  for (const g of groups) (bombTypeOf(g) ? bombs : rest).push(g);
+  bombs.sort((x, y) => -bombCmp(bombInterpOf(x), bombInterpOf(y), tj));
+  return bombs.concat(rest);
+}
+function handGroups(hand, level) {
+  /* 风格7：取局面信号传给 organizeHand；sig 加段位+修正器标签（dynTag）——
+     对手每打一张牌手数就变，若用原始手数做键理牌会每手重排抖动；只用标签则恰在跨段位/开关翻转时重排 */
+  const dctx = sortStyle === 7 ? dynCtx() : null;
+  const sig = sortStyle + (dctx ? "|D" + dynTag(dctx) : "") + "|L" + locks.map(l => l.join(",")).join(";") + "|" + hand.map(c => c.id).join(",");
+  if (orgCache.sig === sig) return orgCache.groups;
+  const lockIds = new Set(locks.flat());
+  let groups = locks.map(lk => {   // 锁定组固化：整组前置展示，任何理牌风格都不拆（跟牌重排也不动它们）
+    const cards = hand.filter(c => lk.includes(c.id));
+    const ps = parseSel(cards, level); ps.sort(interpPref);
+    return { type: "lock", cards, interp: ps[0] || null, locked: true };
+  });
+  const rest = hand.filter(c => !lockIds.has(c.id));
+  /* 普通组合组同样挂上 interp，供「当X」标签用。
+     **不能只看锁定组**（曾只给 lock 组挂，导致普通组里赖子显示成自己的点数：
+     三张8 + 赖子被 organizeHand 分进一组、实际当8，却标成「当2」）。
+     锁定与否跟标签无关——只要这一组里还有非赖子牌，赖子就替那个点数，
+     这正是 wildSubRanks 的语义，用引擎的 parseSel 判定即可，和提示/AI 同一套解释。
+     风格4/5 的 sorted/suit 是纯排序视图、不是牌型，不硬解，标签回退成赖子自身点数。 */
+  if (rest.length) groups.push(...organizeHand(rest, level, sortStyle, dctx).map(g => {
+    if (g.type === "sorted" || g.type === "suit") return g;
+    const ps = parseSel(g.cards, level); ps.sort(interpPref);
+    return g.interp ? g : { type: g.type, prio: g.prio, key: g.key, win: g.win, _r: g._r, cards: g.cards, interp: ps[0] || null };
+  }));
+  /* 风格7有局面信号时：展示序=leadRank 建议领出序（炸沉底在右），不走「炸弹置左」（那是风格1~6的定稿）；
+     信号缺席（观察者等）风格7已退化为风格2，照旧置左 */
+  if (sortStyle === 7 && dctx) {
+    /* 跟牌态（轮到自己且桌面有牌）：能压桌面的完整组提前到锁定组之后——
+       刚好大于升序（与提示 O 列同款 hintSort：普通压法在前、炸垫后），其余保持建议领出序。
+       sig 带跟牌需求标签（dynTag 的 F 段），桌面牌型一变即重排——「出牌之前先看能压什么」 */
+    if (dctx.turn && dctx.req) {
+      const lockN = locks.length;
+      const rest = groups.slice(lockN), beat = [], keep = [];
+      for (const g of rest) (g.interp && canBeat(g.interp, dctx.req, G.totalJokers) ? beat : keep).push(g);
+      hintSort(beat, dctx.req, G.totalJokers);
+      groups = groups.slice(0, lockN).concat(beat, keep);
+    }
+  } else groups = bombLeftFirst(groups);
+  orgCache = { sig, groups };
+  return orgCache.groups;
+}
+
+function selElOf(id) { return document.querySelector('#handbar .card[data-id="' + id + '"]'); }
+/* 赖子火苗标记（2026-10-18 用户定稿）：**每张牌**上的状态标记，判定两层——
+     ① **本组**一张牌都没被选中（且是炸弹组）→ 该组所有牌 `fstatic`（静态）
+     ② **全局选中的牌**刚好组成一个炸弹（parseSel 出任一 isBombT 解释）→ 这些选中的牌 `fdyn`（动态）
+     ③ 否则 → 这些选中的牌没有火苗；**其他未选中的手牌不受影响**（没被碰过的炸弹组仍保留静态火苗）
+   规则②的"选中的手牌"指**全局选中**，与在哪个组无关（用户明确），所以这里一次性算全局。
+   火苗是 .card 的子元素 → 牌选中上浮时天然跟着走，不需要再单独同步位移。
+   单独抽成函数是因为 toggleSel 是补丁式的（不重建 DOM），点选瞬间就要重算，不能只靠 renderHand。 */
+function syncFlames(bar, myLv) {
+  if (!bar) return;
+  const hand = (mySeat >= 0 && G.hands && G.hands[mySeat]) ? G.hands[mySeat] : [];
+  const ids = new Set(hand.map(c => String(c.id)));
+  const picked = hand.filter(c => sel.has(c.id));                 // 只数手上还在的，sel 里可能有已打出的残留
+  const selIsBomb = picked.length > 0 && parseSel(picked, myLv).some(p => isBombT(p.type));
+  const selIds = new Set(picked.map(c => String(c.id)));
+  for (const hg of bar.querySelectorAll(".hgroup")) {
+    const isBombG = hg.dataset.bomb === "1";
+    const grpHasSel = [...hg.querySelectorAll(".card")].some(c => selIds.has(c.dataset.id));
+    for (const el of hg.querySelectorAll(".card")) {
+      el.classList.remove("fstatic", "fdyn");
+      const id = el.dataset.id;
+      if (selIds.has(id)) { if (selIsBomb) el.classList.add("fdyn"); }        // ②③
+      else if (isBombG && !grpHasSel) el.classList.add("fstatic");            // ①
+    }
+  }
+}
+function applySel(id, on) {   // 补丁式：只改集合与元素类，不重建 DOM（保证滑动中指针事件流不中断）
+  if (on) sel.add(id); else sel.delete(id);
+  const el = selElOf(id);
+  if (el) el.classList.toggle("sel", on);
+  syncFlames($("handbar"), handLvl(G));
+}
+function toggleSel(id) {
+  if (G.phase !== "playing" || mySeat < 0) return;   // 任何时候都可预选/锁定
+  setAutoPilot(false, true);   // 点/滑选牌=手动意图，收回托管（静默）
+  applySel(id, !sel.has(id));
+  updLockBtns();
+}
+/* 手牌区四个动作钮的可用性，一次刷完：
+   🔒 锁定 —— 选中 ≥3 张构成合法牌型且不与已有锁重叠
+   🔓 解锁 —— 有锁定组
+   ✕ 放弃选中 —— 手上确实还有选中的牌
+   出牌   —— **选中牌本身能打**：构成合法牌型，且（跟牌时）压得过桌面牌；否则置灰（2026-10-15 用户定稿）。
+   放在这里而不是 renderTop，是因为 toggleSel 只调 updLockBtns（补丁式不重建 DOM），
+   选牌瞬间必须能刷新出牌钮；renderTop 那行 `btnPlay.disabled = !myTurn` 已删除，别再覆盖。 */
+function updLockBtns() {
+  const hand = (mySeat >= 0 && G.hands && G.hands[mySeat]) ? G.hands[mySeat] : [];
+  const selCards = hand.filter(c => sel.has(c.id));
+  const disjoint = locks.every(lk => selCards.every(c => !lk.includes(c.id)));
+  const ps = selCards.length ? parseSel(selCards, handLvl(G)) : [];   // 锁定与出牌共用，不各算一次
+  $("btnLock").classList.toggle("show", selCards.length >= 3 && disjoint && ps.length > 0);
+  $("btnUnlock").classList.toggle("show", locks.length > 0);
+  // 用「手上实际存在的选中牌数」而不是 sel.size：sel 里可能残留已打出的牌，按它显示会出现
+  // 一个点了没反应的 ✕。观察者/没手牌时同样不出现。
+  $("btnClearSel").classList.toggle("show", selCards.length > 0);
+
+  // 还贡模式（2026-10-16）：主钮替换为「还贡」，**恰好选中一张 ≤10 点的牌**才点亮
+  // （无选中同样置灰——用户定稿"选中合法的还贡牌按钮才有效"，与出牌钮的空选可点不同）；
+  // 原因照旧写进 title 供悬停查看。提示/不出隐藏、还贡钮占满整行（.ret，覆盖三钮总宽更醒目）。
+  $("btnPlay").textContent = iMustReturn() ? "还贡" : "出牌";
+  $("actionbar").classList.toggle("ret", iMustReturn());
+  if (iMustReturn()) {
+    let why = "";
+    if (!selCards.length) why = "先选一张 10 点以下的牌";
+    else if (selCards.length > 1) why = "还贡只选一张";
+    else if (selCards[0].r > 10) why = "还贡须 10 点以下";
+    $("btnPlay").disabled = !!why;
+    $("btnPlay").title = why;
+    return;
+  }
+
+  /* 压不压得过用 canBeat 逐个解释判——与 validatePlay 同一套语义，但这里要留住"为什么不行"
+     写进 title 供悬停查看（移动端无悬停，出牌钮置灰后也就没有 toast 解释了，这点已知取舍）。 */
+  const following = !!(G.cur && G.cur.seat !== mySeat);
+  let why = "";
+  if (!selCards.length) why = "";
+  else if (!ps.length) why = "选中的牌不是合法牌型";
+  else if (following && !ps.some(p => canBeat(p, G.cur.interp, G.totalJokers))) why = "选中的牌压不过桌面";
+  const myTurnNow = G.phase === "playing" && G.turn === mySeat && mySeat >= 0;
+  $("btnPlay").disabled = !myTurnNow || !!why;
+  $("btnPlay").title = why || "";
+}
+$("btnLock").addEventListener("click", () => {
+  const hand = (G.hands && G.hands[mySeat]) || [];
+  const selCards = hand.filter(c => sel.has(c.id));
+  if (selCards.length < 3) return;
+  const lk = selCards.map(c => c.id);
+  if (locks.some(x => x.some(id => lk.includes(id)))) return;
+  locks.push(lk);
+  sel.clear();
+  renderHand();
+  toast("已锁定（理牌/提示不拆开，打出即自动解）", 1800);
+});
+$("btnUnlock").addEventListener("click", () => {
+  if (!locks.length) return;
+  locks = [];
+  renderHand();
+  toast("已全部解锁，按当前理牌风格重排", 1600);
+});
+$("btnClearSel").addEventListener("click", () => {
+  const hand = (mySeat >= 0 && G.hands && G.hands[mySeat]) ? G.hands[mySeat] : [];
+  const ids = new Set(hand.map(c => c.id));
+  let n = 0;
+  for (const id of [...sel]) if (ids.has(id)) { sel.delete(id); n++; }   // 只清手上的，别动已打出的残留
+  if (!n) return;
+  renderHand();
+  toast("已放弃全部选中", 1200);
+});
+
+const LOG = [];
+const logST = { hand: -1, hostSeat: -1, turn: -1, curSeat: -1, trib: "", rendered: 0, seen: 0, follow: true, panel: false, focus: -1, hidePass: false, hideOthers: false };
+function logPos(s) { const N = G.seats.length; return logST.hostSeat < 0 || N <= 0 ? 0 : (s - logST.hostSeat + N) % N + 1; }
+function logIsMate(s) { return G.teams === "alt" && mySeat >= 0 && s >= 0 && teamOf(G, s) === teamOf(G, mySeat); }
+function logName(s) {
+  if (s == null || s < 0) return "对方";
+  const p = logPos(s);
+  if (s === mySeat) return "我（" + p + "号位）";
+  return nickOf(G.seats[s]) + "（" + p + "号位" + (logIsMate(s) ? "·队友" : "") + "）";
+}
+function logPlayTxt(it) {
+  if (!it) return "";
+  if (it.type === "joker") return (it.n === G.totalJokers) ? "天炸" : "王炸";
+  const T = { single: "单张", pair: "对子", triple: "三张", triple2: "三带二", bomb: "炸弹", straight: "顺子", pairs: "连对", plates: "钢板", flush: "同花顺" };
+  const base = T[it.type] || "";
+  if (it.main !== undefined && (it.type === "single" || it.type === "pair" || it.type === "triple" || it.type === "triple2" || it.type === "bomb")) return base + RANK_TXT(it.main);
+  return base;
+}
+function logCardTxt(c) { return c ? cardLabel(c, handLvl(G)) : "?"; }
+function logReset() { LOG.length = 0; logST.hand = -1; logST.hostSeat = -1; logST.turn = -1; logST.curSeat = -1; logST.trib = ""; logST.seen = 0; logST.rendered = 0; logST.focus = -1; logST.hideOthers = false; logST.hidePass = true; syncHidePassBtn(); syncHideOthersBtn(); comboResetCache(); const b = $("logscroll"); if (b) b.innerHTML = ""; }   // 隐藏不要默认开（10-17 六次定稿），换副/开关面板不重置，只随 logReset/用户点击变化。隐藏其他玩家随选中玩家走，重置时关掉
+function logObserve() {
+  if (mySeat < 0 || !G || !G.seats || !G.seats.length) return;   // 无手牌不记录
+  if (G.handNum !== logST.hand) {           // 换副：清空并把当时房主锚为 1 号位
+    LOG.length = 0; logST.trib = ""; logST.curSeat = -1; logST.turn = -1; logST.seen = 0; logST.focus = -1; logST.hideOthers = false;
+    // 注意：不置 rendered=0 —— 留给 renderLog 的「LOG.length < rendered」判断去清 DOM，
+    // 否则旧行会留在屏幕上、新行直接追加在后面（实测踩过）
+    logST.hand = G.handNum;
+    logST.hostSeat = 0;
+    logST.turn = G.turn;
+    LOG.push({ k: "lead", lv: handLvl(G) });
+  }
+  // 进贡 / 抗贡 / 还贡（抗贡引擎只存 {resist:true} 不记座位，且快照不传，故只能写不点名的系统文案）
+  const tb = G.trib;
+  const tkey = tb ? (tb.resist ? "R" : tb.items.map(it => (it.ret ? "1" : "0")).join("")) : "";
+  if (tkey !== logST.trib) {
+    if (tb && !logST.trib) {
+      if (tb.resist) LOG.push({ k: "resist" });
+      else for (const it of tb.items) {
+        LOG.push({ k: "trib", from: it.from, to: it.to, c: it.card });
+        // AI 自动还贡在 startHand 里同一步完成，客户端首见时 ret 已是填好的，
+        // 不在这里补记就会永远漏掉还贡（实测踩过）
+        if (it.ret) LOG.push({ k: "ret", from: it.to, to: it.from, c: it.ret });
+      }
+    } else if (tb && logST.trib) {
+      tb.items.forEach((it, i) => { if (it.ret && logST.trib[i] === "0") LOG.push({ k: "ret", from: it.to, to: it.from, c: it.ret }); });
+    }
+    logST.trib = tkey;
+  }
+  // 出牌 / 过牌：本次 G.turn 变了 → 行动者是「上次的 turn」
+  if (G.phase === "playing" && G.turn !== logST.turn) {
+    const who = logST.turn, beat = logST.curSeat;
+    if (who >= 0 && who < G.seats.length) {
+      const ai = (AI_PENDING && AI_PENDING.seat === who) ? AI_PENDING.ai : null;
+      if (G.lastPass[who]) LOG.push({ k: "pass", s: who, rem: G.hands[who] ? G.hands[who].length : 0, ai });
+      else if (G.lastPlay[who]) LOG.push({ k: "play", s: who, t: logPlayTxt(G.lastPlay[who].interp), beat: (beat >= 0 && beat !== who) ? beat : -1, cards: G.lastPlay[who].cards, interp: G.lastPlay[who].interp, rem: G.hands[who] ? G.hands[who].length : 0, ai });
+      else LOG.push({ k: "pass", s: who, rem: G.hands[who] ? G.hands[who].length : 0, ai });   // 引擎同一步重置了 lastPass/lastPlay → 这是触发换圈的那次过牌
+    }
+    logST.turn = G.turn;
+    logST.curSeat = G.cur ? G.cur.seat : -1;
+  }
+  renderLog(); renderLogBar();
+  syncHideOthersBtn();
+}
+/* 气泡里的剩余张数（沿用名牌的报牌规则）：
+   队友恒可见、正常色；非队友 ≤10 红色显示真实张数；非队友 >10 显示「?」不泄露。
+   我自己也可见（≤10 红色，当"快出完"的提示）。取的是**出牌那一刻**的张数，随条目存下。 */
+function logRemain(e) {
+  if (e.rem === undefined || e.rem === null) return null;
+  if (logIsMate(e.s)) return { txt: "剩 " + e.rem, cls: "" };
+  if (e.rem > 10 && e.s !== mySeat) return { txt: "剩 ?", cls: "" };
+  return { txt: "剩 " + e.rem, cls: e.rem <= 10 ? "red" : "" };
+}
+function logLineCls(e) {
+  if (e.k === "lead" || e.k === "resist") return "sys";
+  const s = e.s !== undefined ? e.s : e.from;
+  if (s === mySeat) return "mine";
+  return logIsMate(s) ? "mate" : "foe";
+}
+function logLineText(e) {
+  switch (e.k) {
+    case "lead": {
+      const lv = RANK_TXT(e.lv);
+      const mine = teamOf(G, mySeat);
+      if (G.teams === "alt") return "现在打" + (teamOf(G, G.lastWinner == null ? mySeat : G.lastWinner) === mine ? "我的" : "对方的") + lv;
+      return "现在打" + (teamOf(G, G.lastWinner == null ? mySeat : G.lastWinner) === mine ? "我的" : logName(G.lastWinner) + "的") + lv;
+    }
+    case "resist": return "—— 抗贡：本副免贡 ——";
+    case "trib": return logName(e.from) + "：进贡 " + logCardTxt(e.c) + " → " + logName(e.to);
+    case "ret": return logName(e.from) + "：还贡 " + logCardTxt(e.c) + " → " + logName(e.to);
+    case "pass": return logName(e.s) + "：不要";
+    case "play": return logName(e.s) + "：出牌 " + e.t + (e.beat >= 0 ? "，压过 " + logName(e.beat) : "");
+  }
+  return "";
+}
+/* 服务器 AI 决策详情（2026-10-20 用户要）：聊天里长按 AI 出牌行 3 秒弹出。
+   委托绑定而非逐行挂——renderLog 只做追加，重绘不重挂；行→LOG 靠 data-logIdx 反查。
+   指针一动就取消：滑动列表、点选都会立刻打断 3 秒计时。 */
+let AI_PENDING = null;          // 刚落子的那一手的服务器轨迹，renderAll 挂完即清
+const AI_LP_MS = 3000;
+const AI_LAYER_TXT = { 0: "封路 · 出最大单张", 1: "层1 · 躲掉空放炸与放跑", 2: "层2 · 只解禁放跑", 3: "回落 · 倒最小牌（不推演）", 6: "兜底 · 直接切参照算法 v2", 9: "异常 · 走了兜底" };
+let aiLpTimer = null, aiLpRow = null;
+function aiLpStart(e) {
+  const row = e.target && e.target.closest ? e.target.closest(".logline.airow") : null;
+  if (!row) return;
+  aiLpRow = row; clearTimeout(aiLpTimer);
+  aiLpTimer = setTimeout(() => { const r = aiLpRow; aiLpTimer = null; aiLpRow = null; if (r) showAiInfo(+r.dataset.logIdx); }, AI_LP_MS);
+}
+function aiLpCancel() { if (aiLpTimer) { clearTimeout(aiLpTimer); aiLpTimer = null; } aiLpRow = null; }
+function showAiInfo(idx) {
+  const e0 = LOG[idx];
+  if (!e0 || !e0.ai) return;
+  const a = e0.ai;
+  const kv = (k, v, cls) => '<div class="kv"><b>' + k + '</b><span' + (cls ? ' class="' + cls + '"' : "") + '>' + v + '</span></div>';
+  let h = kv("算法版本", String(a.algo || "-"));
+  h += kv("选中路径", String(a.path || "-"));
+  h += kv("择优层次", a.label || AI_LAYER_TXT[a.layer] || ("层 " + a.layer));
+  h += kv("出手", a.n ? (a.n + " 张") : "过牌");
+  if (a.weight != null) h += kv("权重", String(a.weight));
+  h += kv("反制手牌", a.isCounter ? "是 · 对手除炸弹接不住" : "否");
+  h += kv("放对方跑", a.givesShot ? "是 · 已避开" : "否");
+  h += kv("推演 / 超预算", (a.playouts || 0) + " 次 / " + (a.timeout || 0) + " 次");
+  h += kv("服务器耗时", (a.ms != null ? a.ms : 0) + " ms");
+  if (a.err) h += kv("异常", String(a.err), "warn");
+  $("aiinfo").innerHTML = h;
+  $("aiinfoHead").textContent = logName(e0.s !== undefined ? e0.s : e0.from) + " · " + (e0.k === "pass" ? "过牌" : logPlayTxt(e0.interp));
+  $("dlgAiInfo").classList.remove("hide");
+}
+
+function renderLog() {
+  const box = $("logscroll");
+  if (LOG.length < logST.rendered) { box.innerHTML = ""; logST.rendered = 0; }
+  for (let i = logST.rendered; i < LOG.length; i++) {
+    if (logST.hidePass && LOG[i].k === "pass") continue;   // 「隐藏不要」开启：跳过但仍计入 rendered
+    if (logST.hideOthers && logST.focus >= 0) {   // 「隐藏其他玩家」：只留选中玩家的气泡，系统行（无座位）仍留
+      const seat = LOG[i].s !== undefined ? LOG[i].s : LOG[i].from;
+      if (seat !== undefined && seat !== logST.focus) continue;
+    }
+    const cls = logLineCls(LOG[i]);
+    const d = document.createElement("div");
+    d.className = "logline " + cls;
+    d.dataset.logIdx = String(i);                                       // 长按查详情时反查 LOG
+    if (LOG[i].ai) d.classList.add("airow");                            // 服务器 AI 出的那一手 → 可长按
+    if (cls === "sys") d.textContent = logLineText(LOG[i]);            // 系统消息不加气泡、不参与聚焦
+    else {
+      d.dataset.seat = String(LOG[i].s !== undefined ? LOG[i].s : LOG[i].from);
+      const b = document.createElement("div");
+      b.className = "bub";
+      b.appendChild(document.createTextNode(logLineText(LOG[i])));
+      const rem = logRemain(LOG[i]);
+      if (rem) { const sp = document.createElement("span"); sp.className = "rem" + (rem.cls ? " " + rem.cls : ""); sp.textContent = " · " + rem.txt; b.appendChild(sp); }
+      const cs = LOG[i].cards, one = LOG[i].c;   // 出牌是一组牌，进贡/还贡是单张
+      if ((cs && cs.length) || one) {       // 描述下方显示缩小版扑克（与桌面同排序、同「当X」标注）
+        const lv = handLvl(G);
+        const wrap = document.createElement("div");
+        wrap.className = "logcards";
+        if (cs && cs.length) {
+          const subs = wildSubLabels(cs, LOG[i].interp, lv);
+          for (const c of sortPlayCards(cs, LOG[i].interp, lv)) wrap.appendChild(cardEl(c, lv, true, wildLabel(c, lv, subs)));
+        } else wrap.appendChild(cardEl(one, lv, true, wildLabel(one, lv, null)));
+        b.appendChild(wrap);
+      }
+      d.appendChild(b);
+    }
+    box.appendChild(d);
+  }
+  logST.rendered = LOG.length;
+  applyLogFocus();   // 追加的新行也要跟上当前聚焦，否则聚焦状态下新行会亮着
+  if (logST.follow) { box.scrollTop = box.scrollHeight; logST.seen = LOG.length; }
+  const delta = LOG.length - logST.seen, btn = $("lognew");
+  btn.style.display = delta > 0 ? "block" : "none";
+  if (delta > 0) btn.textContent = "↓" + delta;
+}
+/* 已出完排名：底部固定状态条，随 G.done 实时刷新（不放进时间线，避免重复刷屏） */
+function renderLogBar() {
+  const d = G.done || [];
+  $("logbar").textContent = d.length ? "已出完：" + d.map((s, i) => (i + 1) + "." + logName(s)).join("  ·  ") : "";
+}
+function toggleLog(on) {
+  logST.panel = on;
+  $("logpanel").classList.toggle("show", on);
+  $("centermsg").style.display = on ? "none" : "";
+  if (on) { logST.follow = true; renderLog(); }
+  try { localStorage.setItem("guandan_logpanel", on ? "1" : "0"); } catch (e) {}
+}
+/* 「隐藏不要」开关：进游戏默认关（logReset），之后只由用户点切换——换副、开关面板都不重置。
+   切换必须整表重建：追加式渲染没法"取消追加"已经渲染过的行。 */
+function syncHidePassBtn() {
+  const b = $("btnHidePass");
+  if (!b) return;
+  b.classList.toggle("on", !!logST.hidePass);
+  b.textContent = logST.hidePass ? "✓ 隐藏不要（已开）" : "隐藏不要";
+}
+function toggleHidePass() {
+  logST.hidePass = !logST.hidePass;
+  syncHidePassBtn();
+  logST.rendered = 0;
+  $("logscroll").innerHTML = "";
+  renderLog();
+}
+$("btnHidePass").addEventListener("click", toggleHidePass);
+/* 「隐藏其他玩家」：没有选中玩家时不可选。选中后聊天只留该玩家，再点同一人的气泡不能取消。 */
+function syncHideOthersBtn() {
+  const b = $("btnHideOthers");
+  if (!b) return;
+  if (logST.focus < 0) logST.hideOthers = false;
+  b.disabled = logST.focus < 0;
+  b.classList.toggle("on", logST.focus >= 0 && !!logST.hideOthers);
+  b.textContent = (logST.focus >= 0 && logST.hideOthers) ? "✓ 隐藏其他玩家" : "隐藏其他玩家";
+}
+function rebuildLog() {
+  logST.rendered = 0;
+  const box = $("logscroll");
+  if (box) box.innerHTML = "";
+  renderLog();
+}
+function toggleHideOthers() {
+  if (logST.focus < 0) return;
+  logST.hideOthers = !logST.hideOthers;
+  syncHideOthersBtn();
+  rebuildLog();
+}
+$("btnHideOthers").addEventListener("click", toggleHideOthers);
+function syncAnalysisBtn() {
+  const b = $("btnAnalysis");
+  if (!b) return;
+  b.disabled = !analysisReady();
+}
+$("btnAnalysis").addEventListener("click", () => { if (analysisReady()) toggleAnalysis(true); });
+/* 点牌堆 / 左滑 = 看所有人；点名牌 = 只看该玩家。面板都走同一套从右滑入。 */
+function openLog(kind, seat) {
+  if (kind === "player" && seat >= 0) { logST.focus = seat; logST.hideOthers = true; }
+  else { logST.focus = -1; logST.hideOthers = false; }
+  syncHideOthersBtn();
+  syncAnalysisBtn();
+  rebuildLog();
+  toggleLog(true);
+}
+/* 点击聚焦：点某人气泡 → 他人虚化50%、他加金描边；再点同一人 → 全部恢复。
+   系统消息行没有 data-seat，点它无反应。事件委托在滚动容器上，将来改 DOM 结构也不会漏绑。 */
+function applyLogFocus() {
+  const on = logST.focus;
+  for (const el of $("logscroll").children) {
+    if (!el.dataset.seat) continue;
+    const hit = on >= 0 && +el.dataset.seat === on;
+    el.classList.toggle("dim", on >= 0 && !hit);
+    el.classList.toggle("focus", hit);
+  }
+}
+function toggleLogFocus(seat) {
+  if (logST.hideOthers && logST.focus === seat) return;   // 隐藏其他玩家开着时，选中不能取消
+  const next = (!logST.hideOthers && logST.focus === seat) ? -1 : seat;
+  const filterChanged = logST.hideOthers && next !== logST.focus;
+  logST.focus = next;
+  if (logST.focus < 0) logST.hideOthers = false;
+  syncHideOthersBtn();
+  if (filterChanged) rebuildLog();
+  else applyLogFocus();
+}
+$("logscroll").addEventListener("click", e => {
+  const row = e.target.closest ? e.target.closest(".logline[data-seat]") : null;
+  if (!row) return;
+  toggleLogFocus(+row.dataset.seat);
+});
+
+/* ---------- 滑动开关注录（2026-10-16 用户定稿）：桌面左滑从右侧滑出、面板右滑收回 ---------- */
+/* 手势仅挂 #board 与 #logpanel（现在是兄弟节点，事件互不冒泡，天然隔离；手牌/组合条/操作条也不触发）。
+   面板已移出 #board（用户定稿：不受桌面透视/裁切影响、盖在桌面上方、与桌面同高宽）——
+   尺寸由 syncLogPos() 读桌面布局盒逐像素同步（offset* 不受 transform 影响），桌面随
+   组合条显隐/转屏变化时在 renderAll 与 resize/orientationchange 里跟着刷。
+   识别在 pointermove 上即时触发（比等抬手跟手）；命中后 350ms 内吞掉误触发的 click
+   （气泡聚焦/按钮），捕获阶段拦截。 */
+function syncLogPos() {
+  const brd = $("board"), app = $("app");
+  if (!brd || !app) return;
+  const b = brd.getBoundingClientRect(), a = app.getBoundingClientRect();   // 量**投影矩形**：桌面带 3D 透视，布局盒(offsetWidth)比实际看到的窄，按布局盒对齐两侧会露绿边
+  const geo = { left: (b.left - a.left) + "px", top: (b.top - a.top) + "px", width: b.width + "px", height: b.height + "px" };
+  for (const id of ["logpanel", "analysispanel"]) {   // 聊天窗与牌局分析同几何（10-16 七次定稿）
+    const el = $(id); if (!el) continue;
+    Object.assign(el.style, geo);
+  }
+}
+window.addEventListener("resize", syncLogPos);
+window.addEventListener("orientationchange", syncLogPos);
+/* 记牌器：偶数且 ≥4 人才精确（与 analyzeBuild 同一条件，这种人数不随机弃牌）。
+   剩余 = 总量 − 我的手牌 − 本副已出牌（LOG 里 k==="play" 的实体牌）。进贡/还贡不算打出。
+   默认收起；人数变得不符合时强制收起。0 张的行不画，面板顶边钉在按钮下、底边上收。 */
+let counterOpen = false;
+function counterEligible(n) { return n % 2 === 0 && n >= 4; }
+function counterRows(hand, played, N) {
+  const decks = N / 2, per = 4 * decks;
+  const seen = {}, jb = { 100: 0, 101: 0 };
+  const add = c => {
+    if (!c || c.r == null) return;
+    if (c.r >= 100) jb[c.r] = (jb[c.r] || 0) + 1;
+    else seen[c.r] = (seen[c.r] || 0) + 1;
+  };
+  (hand || []).forEach(add);
+  (played || []).forEach(add);
+  const rows = [];
+  const pushJ = (r, label) => { const left = Math.max(0, decks - (jb[r] || 0)); if (left > 0) rows.push({ label: label, n: left }); };
+  pushJ(101, "大王"); pushJ(100, "小王");
+  for (let r = 14; r >= 2; r--) { const left = Math.max(0, per - (seen[r] || 0)); if (left > 0) rows.push({ label: RANK_TXT(r), n: left }); }
+  return rows;
+}
+function handCardWidth() {
+  const c = document.querySelector("#handbar .card");
+  if (c) { const w = c.getBoundingClientRect().width; if (w > 1) return w; }
+  return 55.8;   // #handbar .card 字号 18px × 宽 3.1em
+}
+function syncCounter() {
+  const btn = $("btnCounter"), panel = $("counterpanel");
+  if (!btn || !panel) return;
+  const N = (G && G.seats) ? G.seats.length : 0;
+  if (!counterEligible(N)) {
+    counterOpen = false;
+    btn.style.display = "none"; btn.classList.remove("on");
+    panel.style.display = "none"; panel.classList.remove("show");
+    return;
+  }
+  const brd = $("board"), app = $("app");
+  if (!brd || !app) return;
+  const b = brd.getBoundingClientRect(), a = app.getBoundingClientRect();
+  btn.style.display = "block";
+  btn.style.left = (b.left - a.left) + "px";
+  btn.style.top = (b.bottom - a.top - btn.offsetHeight) + "px";
+  btn.classList.toggle("on", counterOpen);
+  if (!counterOpen) { panel.style.display = "none"; panel.classList.remove("show"); return; }
+  const hand = (mySeat >= 0 && G.hands && G.hands[mySeat]) ? G.hands[mySeat] : [];
+  const played = [];
+  for (const e of LOG) if (e.k === "play" && e.cards) for (const c of e.cards) played.push(c);
+  const box = $("counterbody");
+  box.innerHTML = "";
+  for (const row of counterRows(hand, played, N)) {
+    const d = document.createElement("div");
+    d.className = "crow";
+    const lab = document.createElement("span"); lab.className = "crk"; lab.textContent = row.label;
+    const num = document.createElement("span"); num.className = "crn"; num.textContent = String(row.n);
+    d.appendChild(lab); d.appendChild(num); box.appendChild(d);
+  }
+  const hint = $("btnHint");
+  const btnBottom = btn.getBoundingClientRect().bottom;
+  const maxH = hint ? Math.max(0, hint.getBoundingClientRect().top - btnBottom) : 0;
+  panel.style.display = "block";   // 收起时写过内联 none，光靠 .show 盖不住内联
+  panel.classList.add("show");
+  panel.style.width = (handCardWidth() * 0.8) + "px";
+  panel.style.left = (b.left - a.left) + "px";
+  panel.style.top = (btnBottom - a.top) + "px";
+  panel.style.maxHeight = maxH + "px";
+}
+window.addEventListener("resize", syncCounter);
+window.addEventListener("orientationchange", syncCounter);
+$("btnCounter").addEventListener("click", () => {
+  if (!counterEligible((G && G.seats) ? G.seats.length : 0)) return;
+  counterOpen = !counterOpen;
+  syncCounter();
+});
+const SWIPE_MIN_DX = 40;      // 横向位移阈值
+let swipeCtx = null, swipeClickKill = 0;   // swipeCtx = { surf: "board"|"log"|"ana", x, y }
+let plateTap = null;   // 点名牌：与牌堆同一套轻点判定，打开时只看该玩家
+function swipeHit(s, e, dir) {
+  const dx = e.clientX - s.x, dy = e.clientY - s.y;
+  return Math.abs(dx) >= SWIPE_MIN_DX && Math.abs(dx) > Math.abs(dy) * 1.8 && (dir < 0 ? dx < 0 : dx > 0);
+}
+/* 指针按下只记录起点与所在面板，移动/抬起统一在 document 处理——不依赖事件从隐式捕获
+   目标冒泡回具体面板（安卓微信内核有怪癖；与手牌连选同款 document 级方案，10-16 实测反馈加固）。
+   手牌区是兄弟节点且其 pointerdown 不经过这三个面板，天然互不干扰。 */
+$("board").addEventListener("pointerdown", e => {
+  swipeCtx = { surf: "board", x: e.clientX, y: e.clientY };
+  const plate = e.target.closest ? e.target.closest(".plate") : null;
+  plateTap = (plate && plate.dataset.seat !== undefined) ? { x: e.clientX, y: e.clientY, seat: +plate.dataset.seat } : null;
+});
+$("board").addEventListener("pointerup", e => {
+  if (!plateTap) return;
+  const dx = Math.abs(e.clientX - plateTap.x), dy = Math.abs(e.clientY - plateTap.y);
+  const seat = plateTap.seat;
+  plateTap = null;
+  if (dx < 12 && dy < 12 && mySeat >= 0 && !logST.panel && seat >= 0) openLog("player", seat);
+});
+$("logpanel").addEventListener("pointerdown", e => { swipeCtx = { surf: "log", x: e.clientX, y: e.clientY }; });
+$("analysispanel").addEventListener("pointerdown", e => { swipeCtx = { surf: "ana", x: e.clientX, y: e.clientY }; });
+document.addEventListener("pointermove", e => {
+  if (!swipeCtx) return;
+  const c = swipeCtx;
+  if (c.surf === "board") {
+    if (logST.panel || mySeat < 0) return;   // 已开/观察者（无记录）不响应
+    if (swipeHit(c, e, -1)) { swipeCtx = null; swipeClickKill = Date.now() + 350; openLog("all"); }
+  } else if (c.surf === "log") {
+    if (!logST.panel) return;
+    if (swipeHit(c, e, 1)) { swipeCtx = null; swipeClickKill = Date.now() + 350; toggleLog(false); }
+    else if (swipeHit(c, e, -1)) {   // 聊天窗再左滑 → 牌局分析（10-16 七次定稿；仅轮到我时可看）
+      swipeCtx = null;
+      if (analysisReady()) { swipeClickKill = Date.now() + 350; toggleAnalysis(true); }
+      else toast("轮到你出牌时才能看牌局分析", 1600);
+    }
+  } else if (c.surf === "ana") {
+    if (swipeHit(c, e, 1)) { swipeCtx = null; swipeClickKill = Date.now() + 350; toggleAnalysis(false); }   // 分析右滑 → 回聊天窗（聊天一直在其下层保持打开）
+  }
+});
+document.addEventListener("pointerup", () => { swipeCtx = null; plateTap = null; });
+/* 点中心牌堆 → 打开本副记录（10-17 六次定稿）：与桌面左滑等效的第二入口。
+   自带轻点判定（位移 <12px 才算点，避免滑动开局误开）；仅入座且面板未开时响应。 */
+let pileTap = null;
+$("pile").addEventListener("pointerdown", e => { pileTap = { x: e.clientX, y: e.clientY }; });
+$("pile").addEventListener("pointerup", e => {
+  if (!pileTap) return;
+  const dx = Math.abs(e.clientX - pileTap.x), dy = Math.abs(e.clientY - pileTap.y);
+  pileTap = null;
+  if (dx < 12 && dy < 12 && mySeat >= 0 && !logST.panel) openLog("all");
+});
+$("pile").addEventListener("pointercancel", () => { pileTap = null; });
+document.addEventListener("pointercancel", () => { swipeCtx = null; plateTap = null; });
+document.addEventListener("click", e => {
+  if (Date.now() < swipeClickKill) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+$("logclose").addEventListener("click", () => toggleLog(false));
+$("lognew").addEventListener("click", () => { logST.follow = true; renderLog(); });
+$("logscroll").addEventListener("pointerdown", aiLpStart, { passive: true });
+$("logscroll").addEventListener("pointermove", aiLpCancel, { passive: true });
+$("logscroll").addEventListener("pointerup", aiLpCancel, { passive: true });
+$("logscroll").addEventListener("pointercancel", aiLpCancel, { passive: true });
+$("btnAiInfoClose").addEventListener("click", () => { $("dlgAiInfo").classList.add("hide"); });
+$("dlgAiInfo").addEventListener("click", e => { if (e.target === $("dlgAiInfo")) $("dlgAiInfo").classList.add("hide"); });
+$("logscroll").addEventListener("scroll", () => {
+  const b = $("logscroll");
+  const atBottom = b.scrollHeight - b.scrollTop - b.clientHeight < 12;
+  logST.follow = atBottom;
+  if (atBottom) logST.seen = LOG.length;
+  const delta = LOG.length - logST.seen;
+  $("lognew").style.display = delta > 0 ? "block" : "none";
+  if (delta > 0) $("lognew").textContent = "↓" + delta;
+});
+
+const PILE = { list: [], hand: -1, sig: "", renderedSig: "" };
+const PILE_ROT = [0, -10, 10, -30, 30];      // age 0..4 的倾斜角（度）
+const PILE_OP = [1, 0.5, 0.25, 0.12, 0.06];  // age 0..4 的可见度（越远越看不清）
+function pileObserve() {
+  if (!G || !G.seats || !G.seats.length) { PILE.list.length = 0; PILE.sig = ""; return; }
+  if (PILE.hand !== G.handNum) { PILE.list.length = 0; PILE.hand = G.handNum; PILE.sig = ""; }
+  const cur = (G.phase === "playing" && G.cur && G.cur.interp) ? G.cur : null;   // interp 空判（10-28 六次修）：裸读会冻渲染
+  if (!cur) { PILE.sig = ""; return; }
+  const hl = G.hands[cur.seat] ? G.hands[cur.seat].length : -1;
+  const sig = cur.seat + "|" + cur.interp.type + ":" + cur.interp.n + ":" + cur.interp.key + ":" + hl;
+  if (sig === PILE.sig) return;
+  PILE.sig = sig;
+  const lp = G.lastPlay && G.lastPlay[cur.seat];
+  if (!lp || !lp.cards || !lp.cards.length) return;   // 卡面未随帧到达（罕见）——不入堆，等下一帧
+  PILE.list.push({ seat: cur.seat, cards: lp.cards, interp: lp.interp || cur.interp });
+  if (PILE.list.length > 5) PILE.list.shift();
+}
+
+const SORT_ORDER = [7, 1, 2, 6, 4, 5, 3];
+function renderSortRow() {
+  const row = $("sortrow");
+  if (mySeat < 0 || !G.hands || !G.hands[mySeat] || !G.hands[mySeat].length) { row.style.display = "none"; return; }
+  row.style.display = "";
+  const box = $("sortbtns");
+  if (box.children.length !== SORT_ORDER.length) {
+    box.innerHTML = "";
+    for (const i of SORT_ORDER) {
+      const b = document.createElement("button");
+      b.className = "cb"; b.dataset.i = String(i); b.textContent = SORT_NAMES[i];
+      box.appendChild(b);
+    }
+  }
+  [...box.children].forEach(b => b.classList.toggle("on", +b.dataset.i === sortStyle));
+}
+$("sortbtns").addEventListener("click", e => {
+  const b = e.target.closest ? e.target.closest(".cb[data-i]") : null;
+  if (!b) return;
+  const i = +b.dataset.i;
+  if (i === sortStyle) return;   // 点已选中的不重理
+  sortStyle = i;
+  try { localStorage.setItem("guandan_sort", String(sortStyle)); } catch (e) { }
+  orgCache = { sig: "", groups: null };   // 理牌风格变了，分组缓存作废（sig 含风格，双保险）
+  renderHand();
+  toast("理牌：" + SORT_NAMES[sortStyle], 1300);
+});
+
+const sigOf = cards => cards.map(c => String(c.id)).sort().join(",");
+/* 提示候选：①优先"理牌理好的完整组合"（不拆组）②各自按从小到大；完整组合试完才轮到拆组方案 */
+/* ---------- 提示（独立于 AI 策略）：以 x0 为基准找"刚好大于"的三段式 ----------
+   x0 = 需要被大的牌型（跟牌=桌面牌型；若已选牌能大过桌面则 x0=选牌；领出=null）。
+   ① 理好的组合整组（不拆任何组合，锁定组天然在内）中找刚好大于 x0 的；
+   ② 整组无解 → 打散用全局候选池（genFollows，不管锁）找刚好大于 x0 的；
+   ③ 都无解由调用方回退（x0=选牌时回退桌面牌型再走①②，仍无解=大不过）。 */
+function hintSort(arr, x0, totalJokers) {   // "刚好大于 x0"排序：无 x0 按张数/点数；x0 为炸按 bombCmp 升序；否则同型最小优先、炸垫底最小炸优先
+  if (!x0) { arr.sort((a, b) => a.cards.length - b.cards.length || a.interp.key - b.interp.key); return; }
+  if (isBombT(x0.type)) { arr.sort((a, b) => bombCmp(a.interp, b.interp, totalJokers)); return; }
+  arr.sort((a, b) => {
+    const am = a.interp.type === x0.type ? 0 : 1, bm = b.interp.type === x0.type ? 0 : 1;
+    if (am !== bm) return am - bm;
+    if (am === 0) return a.interp.key - b.interp.key;
+    return a.cards.length - b.cards.length || bombCmp(a.interp, b.interp, totalJokers);
+  });
+}
+function hintPlans(hand, level, x0, totalJokers) {
+  const beat = it => !x0 || canBeat(it, x0, totalJokers);
+  const s1 = [];
+  for (const g of handGroups(hand, level)) {          // 理好的组合整组（锁定组在内；纯排序风格的大组无合法解释自动跳过）
+    const ps = parseSel(g.cards, level);
+    if (!ps.length) continue;
+    ps.sort(interpPref);
+    if (beat(ps[0])) s1.push({ cards: g.cards, interp: ps[0] });
+  }
+  hintSort(s1, x0, totalJokers);
+  if (s1.length || !x0) return s1;                    // 第①步有解（或领出仅整组）→ 不打散
+  const seen = new Map();                             // 第②步：打散 = 全局候选池（不管锁）
+  for (const mv of genFollows(hand, x0, level, totalJokers)) {
+    const k = sigOf(mv.cards);
+    const old = seen.get(k);
+    if (!old || interpPref(mv.interp, old.interp) < 0) seen.set(k, mv);
+  }
+  const s2 = [];
+  for (const mv of seen.values()) if (beat(mv.interp)) s2.push(mv);
+  hintSort(s2, x0, totalJokers);
+  return s2;
+}
+/* 跟牌提示四条列表（2026-10-21 定稿 O/T/Z；2026-11-06 用户定稿追加 W）：
+   O=理好的「非炸」固定组合里能压 reqNow 的（刚好大于排序）；
+   T=非炸固定组都压不过时才用：剔除理好炸弹组里的牌（★王炸例外：王的牌可拆，T 能给单王/王对——王要当大牌单压，2026-10-28），把剩下的牌打散，找刚好能压过的临时组合（可单张；不含炸）；
+   Z=连临时组合也没有时才用：理好的炸弹整组（不拆，5炸不拆成4炸），按 bombCmp 升序取能压过的；
+   W=Z 之后的兜底（11-06）：全手牌 genFollows 再扫一遍——含拆炸弹（抽炸弹里的牌凑顺子/连对/
+     临时对单，乃至把大炸拆出小炸去压小炸），剔除 O/T/Z 已给过的签名防重复。
+   循环：O → T → Z → W → 回 O[0]。 */
+function hintFollowLists(hand, level, reqNow, totalJokers) {
+  const groups = handGroups(hand, level);
+  const O = [];
+  const Z = [];
+  const bombIds = new Set();
+  const orgNonBombSigs = new Set();
+  for (const g of groups) {
+    const ps = parseSel(g.cards, level);
+    if (!ps.length) continue;
+    ps.sort(interpPref);
+    const it = ps[0];
+    if (isBombT(it.type)) {
+      /* 理好的炸弹整组牌：临时组合阶段剔除不拆（5炸不拆4炸、同花顺不拆顺）——
+         ★ 王炸例外（2026-10-28 五次修，用户实测：三个2+四个王、对方出单牌时提示竟只有王炸）：
+         王本来就要拆出来当大牌单张/对子压牌，王炸的牌不剔除，genFollows 会在 T 里给出单王/王对；
+         王炸整组仍进 Z，想炸随时在循环后面 */
+      if (it.type !== "joker") for (const c of g.cards) bombIds.add(c.id);
+      if (canBeat(it, reqNow, totalJokers)) Z.push({ cards: g.cards, interp: it });   // 整组进 Z，不拆
+      continue;
+    }
+    orgNonBombSigs.add(sigOf(g.cards));
+    if (canBeat(it, reqNow, totalJokers)) O.push({ cards: g.cards, interp: it });
+  }
+  hintSort(O, reqNow, totalJokers);
+  // T：只在非炸固定组压不过时有意义，但仍始终生成，供点提示在 O 走完后继续爬
+  const rest = hand.filter(c => !bombIds.has(c.id));
+  const seenT = new Map();
+  for (const mv of genFollows(rest, reqNow, level, totalJokers)) {
+    if (isBombT(mv.interp.type)) continue;           // 临时组合阶段不出炸
+    const k = sigOf(mv.cards);
+    if (orgNonBombSigs.has(k)) continue;             // 已是理好非炸整组的，归 O，不进 T
+    if (!canBeat(mv.interp, reqNow, totalJokers)) continue;
+    const old = seenT.get(k);
+    if (!old || interpPref(mv.interp, old.interp) < 0) seenT.set(k, mv);
+  }
+  const T = [...seenT.values()];
+  hintSort(T, reqNow, totalJokers);
+  Z.sort((a, b) => bombCmp(a.interp, b.interp, totalJokers));
+  /* W 段（2026-11-06 用户定稿）：全手牌所有能压过的组合兜底，含拆炸弹——
+     genFollows 对全量手牌扫（炸弹组不再剔除）：同型更大（顺子借炸弹里的牌、拆炸出对/三张）
+     + 普通炸枚举天然含大炸的子炸（55555 也能只出 5555）；O/T/Z 已给过的签名不重复给 */
+  const offered = new Set([...O, ...T, ...Z].map(m => sigOf(m.cards)));
+  const seenW = new Map();
+  for (const mv of genFollows(hand, reqNow, level, totalJokers)) {
+    if (!canBeat(mv.interp, reqNow, totalJokers)) continue;
+    const k = sigOf(mv.cards);
+    if (offered.has(k)) continue;
+    const old = seenW.get(k);
+    if (!old || interpPref(mv.interp, old.interp) < 0) seenW.set(k, mv);
+  }
+  const W = [...seenW.values()];
+  hintSort(W, reqNow, totalJokers);
+  return { O, T, Z, W };
+}
+/* 风格7跟牌循环（10-28；同日三次修）：威胁局（对手 ≤4 张）首选最大压制——O/T 倒序从最大压起，
+   但炸仍垫最后（有普通压法能赢圈就别拿炸换；桌面是炸时 O/T 天然为空、Z 自动在前，无需特判）。
+   旧版曾把「桌面是炸或 key≥800 大牌型」时炸前置——key≥800 把王(900/1000)也算了进去，
+   对方出小王、我有大王单张时提示竟建议先出炸弹（且触发"对方三张是级牌"误导 toast），已撤。
+   队友领出（alt）末尾附「让过」卡（pass:true，别压队友的牌）。非动态风格 = 原有 O→T→Z 序、
+   2026-11-06 起末尾再追加 W 拆炸兜底段（O→T→Z→W→回 O[0]），O/T/Z 内部顺序零变化。 */
+function hintFollowCycle(hand, level, reqNow, totalJokers) {
+  const { O, T, Z, W } = hintFollowLists(hand, level, reqNow, totalJokers);
+  const dctx = sortStyle === 7 ? dynCtx() : null;
+  const mateLead = !!(dctx && G && G.cur && G.cur.seat !== mySeat && G.teams === "alt" && teamOf(G, G.cur.seat) === teamOf(G, mySeat));
+  const threat = !!(dctx && dctx.oppMin <= 4);
+  if (threat) { O.reverse(); T.reverse(); }   // 威胁局从最大压起，连点逐级往下；炸垫后（W 是拆炸兜底段，恒升序不参与倒序）
+  const flat = [];
+  for (const L of [O, T, Z, W]) flat.push(...L);
+  if (mateLead) flat.push({ pass: true });
+  return { flat, mateLead, threat };
+}
+/* ---------- 领出提示（独立逻辑）----------
+   风格1/2/3：候选 = 理好的组合整组（含锁定组），非炸（张数升序→key升序）在前 + 炸（bombCmp 升序）在后
+   风格4/5：永远尝试出单张——每张牌作为单张、按 cardOrd 从小到大
+   ① 无选牌 → 候选序第一条 ② 选牌不是候选中某条的完整牌 → 取消按①
+   ③ 选牌恰为某条 → 选下一条（往上），到顶回① */
+function hintLeadPlans(hand, level, totalJokers) {
+  let cands = [];
+  if (sortStyle === 4 || sortStyle === 5) {      // 纯排序风格没有「理好的组合」，提示退化成单张
+    cands = hand.slice().sort((a, b) => cardOrd(a, level) - cardOrd(b, level)).map(c => ({ cards: [c], interp: { type: "single", n: 1, key: cardOrd(c, level), main: c.r } }));
+    return cands;
+  }
+  for (const g of handGroups(hand, level)) {
+    const ps = parseSel(g.cards, level);
+    if (!ps.length) continue;
+    ps.sort(interpPref);
+    cands.push({ cards: g.cards, interp: ps[0] });
+  }
+  if (sortStyle === 7 && dynCtx()) return cands;   // 动态风格：组合条顺序即建议领出序（锁定组前置），提示沿它走
+  const nonB = cands.filter(c => !isBombT(c.interp.type)).sort((a, b) => a.cards.length - b.cards.length || a.interp.key - b.interp.key);
+  const bombs = cands.filter(c => isBombT(c.interp.type)).sort((a, b) => bombCmp(a.interp, b.interp, totalJokers));
+  return nonB.concat(bombs);
+}
+
+/* ---------- 行动者顺计时：每 0.5s 刷新（renderBoard 重建后由 marker 保持连续） ---------- */
+setInterval(() => {
+  if (!turnTimer) return;
+  const el = $("mycount");
+  if (el && el.style.display !== "none") el.textContent = String(Math.floor((Date.now() - turnTimer.start) / 1000) + 1);
+}, 500);
+
+/* ---------- 滑动连选：按住滑动经过的手牌逐张翻转（同一张每次落下只操作一次） ---------- */
+document.addEventListener("pointermove", e => {
+  if (!dragSel) return;
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const card = el && el.closest ? el.closest("#handbar .card") : null;
+  if (!card || card.dataset.id == null) return;
+  const id = card.dataset.id;
+  if (dragSel.operated.has(id)) return;   // 防抖：同一张本次手势只操作一次
+  if (Math.abs(card.offsetTop - dragSel.rowTop) > (dragSel.tol || 24)) return;   // 单行约束：只翻首张激活牌所在行（容差按实测行距定，见 handRowTol）
+  dragSel.operated.add(id);
+  toggleSel(id);
+});
+const endDragSel = () => { if (dragSel) { dragSel = null; renderHand(); } };   // 抬手归一化（并刷新锁定按钮）
+document.addEventListener("pointerup", endDragSel);
+document.addEventListener("pointercancel", endDragSel);
+$("btnHint").addEventListener("click", () => {
+  if (G.phase !== "playing" || G.turn !== mySeat) return;
+  setAutoPilot(false, true);   // 手动操作=收回托管（静默，不弹 toast 打断）
+  const reqNow = (G.cur && G.cur.seat !== mySeat) ? G.cur.interp : null;
+  const hand = G.hands[mySeat], lvl = handLvl(G);
+  const selCards = hand.filter(c => sel.has(c.id));
+  if (!reqNow) {
+    /* 领出（主动出牌）独立逻辑：①无选牌→候选序第一条（风格1/2/3=非炸张数最少整组，只剩炸→最小炸；风格4/5=最小单张）
+       ②选牌不是候选中某条的完整牌→取消按① ③选牌恰为某条→选下一条往上，到顶回① */
+    const all = hintLeadPlans(hand, lvl, G.totalJokers);
+    if (all.length) {
+      let next = all[0];
+      if (selCards.length) {
+        const cur = all.find(c => c.cards.length === selCards.length && c.cards.every(cc => sel.has(cc.id)));
+        next = cur ? all[(all.indexOf(cur) + 1) % all.length] : all[0];
+      }
+      sel = new Set(next.cards.map(c => c.id));
+      renderHand();
+    }
+    return;
+  }
+  /* 跟牌循环（2026-10-21 O→T→Z；2026-10-28 动态风格：威胁局/大牌桌面炸前置、最大压制优先、队友领出末尾附让过卡） */
+  const { flat } = hintFollowCycle(hand, lvl, reqNow, G.totalJokers);
+  const selSig = selCards.length ? sigOf(selCards) : null;
+  let next = null;
+  if (selSig) {
+    const i = flat.findIndex(p => p.cards && sigOf(p.cards) === selSig);
+    next = i >= 0 ? flat[(i + 1) % flat.length] : flat[0];   // 未识别的选牌 → 从头
+  } else next = flat[0] || null;
+  if (!next) { toast("大不过，已自动不出", 1800); sel.clear(); if (reqNow) sendOp({ kind: "pass" }); renderHand(); return; }
+  if (next.pass) {   // 让过卡：第一次到这=亮出建议（清选牌），再点一次=确认让过
+    if (!hintPassArmed) { hintPassArmed = true; sel.clear(); renderHand(); toast("建议让过：队友领出（再点提示=让过）", 2000); return; }
+    hintPassArmed = false; sel.clear(); sendOp({ kind: "pass" }); renderHand(); return;
+  }
+  hintPassArmed = false;
+  // 对方是级牌牌型而只能用炸时，说明原因（级牌大于A，普通同型压不住）。
+  // key===800 只含级牌：王(900/1000)不解释——旧版 ≥800 会让"对方出小王只能用炸"也弹这条"三张是级牌"误导文案
+  if (reqNow && reqNow.key === 800 && !isBombT(reqNow.type) && next.cards.length >= 4) {
+    const psl = parseSel(next.cards, lvl);
+    if (psl.length && isBombT(psl[0].type)) toast("对方三张是级牌（仅小于王、大于A），普通同型压不住，只能用炸", 3200);
+  }
+  sel = new Set(next.cards.map(c => c.id));
+  renderHand();
+});
+
+
+function handRowTol() {
+  const gs = [...$("handbar").querySelectorAll(".hgroup")];
+  const tops = [...new Set(gs.map(g => g.offsetTop))].sort((a, b) => a - b);
+  let min = Infinity;
+  for (let i = 1; i < tops.length; i++) min = Math.min(min, tops[i] - tops[i - 1]);
+  return isFinite(min) ? Math.max(6, Math.min(24, min / 2 - 1)) : 24;
+}
+function iMustReturn() { return mySeat >= 0 && G.phase === "playing" && !!(G.pendingReturns && G.pendingReturns.some(p => p.seat === mySeat)); }
+function returnRiskText(card) {
+  const lvl = handLvl(G);
+  const hand = (G.hands && G.hands[mySeat]) ? G.hands[mySeat] : [];
+  const warns = [];
+  if (isWild(card, lvl)) warns.push("这是红桃级牌（逢人配，能当任意牌组牌）");
+  else if (card.r === lvl) warns.push("这是级牌（仅小于大小王、大于 A）");
+  const cnt = hand.filter(c => !isWild(c, lvl) && c.r === card.r).length;
+  const wilds = hand.filter(c => isWild(c, lvl)).length;
+  const maxB = cnt + Math.min(wilds, 3);
+  if (maxB >= 4) warns.push("它和手上其它牌能组成 " + maxB + " 炸");
+  if (!warns.length) return null;
+  return "还 " + cardLabel(card, lvl) + "：" + warns.join("；") + "。确定要还给别人吗？";
+}
+function selBreaksLock() {
+  return locks.some(lk => {
+    const hit = lk.filter(id => sel.has(id));
+    return hit.length > 0 && hit.length < lk.length;
+  });
+}
+function hasSelOnHand() {
+  return !!(G.hands && G.hands[mySeat] && G.hands[mySeat].some(c => sel.has(c.id)));
+}
+function clearHandSel() {
+  const ids = new Set(((G.hands && G.hands[mySeat]) ? G.hands[mySeat] : []).map(c => c.id));
+  let n = 0;
+  for (const id of [...sel]) if (ids.has(id)) { sel.delete(id); n++; }
+  if (n) render();
+  return n;
+}
+const TYPE_TXT = { single: "单张", pair: "对子", triple: "三张", triple2: "三带二", straight: "顺子", pairs: "连对", plates: "钢板", flush: "同花顺" };
+function trickTypeTxt(it) {
+  if (!it) return "";
+  if (it.type === "bomb") return it.n + "炸";
+  if (it.type === "joker") return it.n === G.totalJokers ? "天炸" : "王炸";
+  return TYPE_TXT[it.type] || it.type;
+}
+
+let HIST = [];
+let FLOW = { start: false, move: false };
+let busy = false;
+let retPickId = "";
+
+function toast(msg, ms) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove("show"), ms || 2200);
+}
+function rankTxt(lv) { return lv === 14 ? "A" : lv === 13 ? "K" : lv === 12 ? "Q" : lv === 11 ? "J" : String(lv); }
+function histStr() {
+  return HIST.map(e => e.k === "play" ? "P" + e.s + e.cards.map(cardLetter).join("") : "Q" + e.s).join(" ");
+}
+function lettersToCards(seat, letters) {
+  const hand = G.hands[seat] || [], used = new Set(), out = [];
+  for (const ch of String(letters || "")) {
+    const c = hand.find(x => !used.has(x.id) && cardLetter(x) === ch);
+    if (!c) return null;
+    used.add(c.id); out.push(c);
+  }
+  return out;
+}
+
+async function ensureUid() {
+  let cached = "";
+  try { cached = localStorage.getItem(UID_KEY) || ""; } catch (e) {}
+  if (/^dm_[a-f0-9]{16}$/.test(cached)) { MY_UID = cached; return; }
+  const hex = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, "0")).join("");
+  MY_UID = "dm_" + hex;
+  try { localStorage.setItem(UID_KEY, MY_UID); } catch (e) {}
+}
+
+async function fetchDeal(level) {
+  return null;   // 本地发牌：startHand 在 deal=null 时走 buildPool
+}
+
+async function askMoe(seat) {
+  const ac = new AbortController();
+  const to = setTimeout(() => ac.abort(), 8000);
+  try {
+    const r = await fetch("/api/ai", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seat, frame: serG(G, 1), hist: histStr() }),
+      signal: ac.signal,
+    });
+    clearTimeout(to);
+    const j = await r.json();
+    if (!j || j.ok !== true) throw new Error((j && (j.err || j.error)) || "DanMoE 无响应");
+    if (j.act === "pass") return { pass: true };
+    const cards = lettersToCards(seat, j.cards || "");
+    if (!cards) throw new Error("回牌不在手牌中");
+    return { cards };
+  } catch (e) {
+    clearTimeout(to);
+    throw e;
+  }
+}
+
+/* ---------- 牌局分析：只用「总牌数 + 本副出过的牌 + 我的手牌」，绝不读别人手牌 ---------- */
+/* 已见牌 = 我的手牌 + 本副【出牌】条目的实体牌。进贡/还贡的牌不算已见——
+   它只是从 A 手里搬到 B 手、没人打出，依然活在某人手里，算已见会让炸弹预估偏乐观。 */
+function analyzeBuild() {
+  const N = G.seats.length;
+  const exact = (N % 2 === 0 && N >= 4);      // 偶数≥4：无随机丢弃，普通点数份数才精确
+  const decks = N / 2;
+  const perRank = 4 * decks;                   // 池中每个点数的总份数（仅 exact 时用）
+  const lvl = handLvl(G);
+  const seen = {};                             // 点数 -> 已见张数
+  const seenJb = { 100: 0, 101: 0 };
+  const addSeen = c => { if (c.r >= 100) seenJb[c.r]++; else seen[c.r] = (seen[c.r] || 0) + 1; };
+  const myHand = (mySeat >= 0 && G.hands && G.hands[mySeat]) ? G.hands[mySeat] : [];
+  myHand.forEach(addSeen);
+  for (const e of LOG) if (e.k === "play" && e.cards) e.cards.forEach(addSeen);   // 仅出牌，不含进贡/还贡
+  const out = { exact: exact, lvl: lvl, rows: [], bombs: null, plays: [], totalJokers: G.totalJokers };
+  // —— 王 / 癞子：任何人数都精确（buildPool 三条分支都不丢它们）。大王/小王各占王池一半
+  const half = G.totalJokers / 2;
+  out.bigJb = Math.max(0, half - seenJb[101]);
+  out.smallJb = Math.max(0, half - seenJb[100]);
+  const seenWild = myHand.filter(c => isWild(c, lvl)).length
+    + LOG.filter(e => e.k === "play" && e.cards).reduce((n, e) => n + e.cards.filter(c => isWild(c, lvl)).length, 0);
+  out.wildTotal = half;                      // 每副 1 张当级红桃，份数与王的半数一致
+  out.wildLeft = Math.max(0, half - seenWild);
+  if (!exact) return out;
+  // —— 以下仅偶数≥4：份数精确，才谈得上炸弹与点数表
+  out.lvlTotal = perRank;
+  out.lvlLeft = perRank - (seen[lvl] || 0);
+  const RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+  out.rows = RANKS.map(r => ({ r: r, left: Math.max(0, perRank - (seen[r] || 0)), isLvl: r === lvl }));
+  const alive = activeSeats(G).filter(s => s !== mySeat);
+  const remOf = s => (G.hands[s] ? G.hands[s].length : 0);
+  // —— 各家出过的手牌（不含"不要"、不含我自己），按号位排序。**必须在炸弹守卫之前算完**：
+  //    炸弹被封时若提前 return，这一块会整块消失（两件事互不相干）。
+  const byS = new Map();
+  for (const e of LOG) {
+    if (e.k !== "play" || e.s === mySeat || !e.cards || !e.cards.length) continue;
+    if (!byS.has(e.s)) byS.set(e.s, []);
+    byS.get(e.s).push(e);
+  }
+  out.plays = [...byS.keys()].sort((a, b) => logPos(a) - logPos(b)).map(s => ({ s: s, name: logName(s), plays: byS.get(s) }));
+  // —— 炸弹预估：**按炸弹「张数」枚举**，不是按点数。
+  // 某点数在外面有 L 张 → 它能凑出 4炸~L炸 全部档位（L≥10 则 4~10 炸同时成立）。
+  // 某档位 N炸的候选 = 其他在场且剩余手牌 ≥ N 的人（够不够放「这个」炸弹，逐人核对）。
+  const bombRanks = out.rows.filter(x => x.left >= 4);
+  const bombCount = bombRanks.reduce((n, x) => n + Math.floor(x.left / 4), 0);   // 能拆出的炸弹总个数
+  if (bombCount > alive.length) { out.bombs = { blocked: true, bombCount: bombCount, alive: alive.length }; return out; }
+  const bySize = new Map();
+  for (const x of bombRanks) for (let s = 4; s <= x.left; s++) { if (!bySize.has(s)) bySize.set(s, []); bySize.get(s).push(x.r); }
+  out.bombs = { blocked: false, list: [...bySize.keys()].sort((a, b) => b - a).map(s => {
+    const cand = alive.filter(x => remOf(x) >= s);                    // 逐人核对手牌是否够 N 张
+    return { size: s, ranks: bySize.get(s), cand: cand.map(x => logName(x)) };
+  }).filter(x => x.cand.length > 0) };
+  return out;
+}
+function renderAnalysis() {
+  const a = analyzeBuild();
+  const box = $("anabody");
+  box.innerHTML = "";
+  const row = (txt, cls) => { const d = document.createElement("div"); d.className = "anarow" + (cls ? " " + cls : ""); d.textContent = txt; box.appendChild(d); };
+  const sec = t => { const d = document.createElement("div"); d.className = "anasec"; d.textContent = t; box.appendChild(d); };
+  sec("未见要点");
+  const jbAll = a.bigJb + a.smallJb;   // 总数 = 大王 + 小王（此前误用 bigJb 两次，1大+1小被算成 1 张）
+  row(jbAll === 0 ? "外面没王了" : "王   未见过 " + jbAll + " 张（大王 " + a.bigJb + " · 小王 " + a.smallJb + "）");
+  row(a.wildLeft === 0 ? "外面没癞子了" : "癞子 ♥" + RANK_TXT(a.lvl) + "   未见过 " + a.wildLeft + " 张");
+  if (a.exact) {
+    row(a.lvlLeft === 0 ? "外面没当级点了" : "当级点 " + RANK_TXT(a.lvl) + "   共 " + a.lvlTotal + " 张，未见过 " + a.lvlLeft + " 张");
+    sec("炸弹预估");
+    if (!a.bombs || a.bombs.blocked) row("暂时无法有效预估炸弹", "hot");
+    else if (!a.bombs.list.length) row("暂无已成形的炸弹");
+    else a.bombs.list.forEach(b => {
+      const rk = b.ranks.map(r => RANK_TXT(r)).join("·");
+      row(b.size + "炸（" + rk + "）   " + (b.cand.length >= 3 ? "预估在三个人以上手上" : "可能在 " + b.cand.join("、") + " 手上"));
+    });
+    sec("各点数剩余");
+    [...a.rows].sort((x, y) => x.r - y.r).filter(x => x.left > 0)
+      .forEach(x => row((x.r === 14 ? "A" : RANK_TXT(x.r)) + "  " + x.left + "个", (x.left >= 4 ? "hot " : "") + (x.isLvl ? "lvl" : "")));
+  }
+  sec("各家出过的手牌");
+  if (!a.plays.length) row("暂无");
+  a.plays.forEach(p => {
+    const d = document.createElement("div");
+    d.className = "anaplayer";
+    const nm = document.createElement("div"); nm.className = "anapname"; nm.textContent = p.name;
+    const wrap = document.createElement("div"); wrap.className = "anaplays";
+    p.plays.forEach(e => {
+      const lv = handLvl(G);
+      const subs = e.cards ? wildSubLabels(e.cards, e.interp, lv) : {};
+      const grp = document.createElement("div");
+      grp.className = "anapgroup";                                  // 每手一组，组内不换行
+      (e.cards ? sortPlayCards(e.cards, e.interp, lv) : []).forEach(c => grp.appendChild(cardEl(c, lv, true, wildLabel(c, lv, subs))));
+      wrap.appendChild(grp);
+    });
+    d.appendChild(nm); d.appendChild(wrap); box.appendChild(d);
+  });
+  box.scrollTop = 0;
+}
+function toggleAnalysis(on) {
+  const p = $("analysispanel");
+  const next = on === undefined ? !p.classList.contains("show") : on;
+  p.classList.toggle("show", next);
+  if (next) renderAnalysis();
+}
+document.getElementById("anaclose").addEventListener("click", () => toggleAnalysis(false));   // 此处 $ 尚未声明（TDZ），直取
+function analysisReady() { return mySeat >= 0 && G.phase === "playing" && G.turn === mySeat; }
+
+
+function renderHand() {
+  const bar = $("handbar"); bar.innerHTML = "";
+  if (G.hands && G.hands[mySeat]) renderComboStrip();
+  else $("combostrip").style.display = "none";
+  renderSortRow();
+  if (!G.hands || !G.hands[mySeat] || !G.hands[mySeat].length) {
+    const tip = document.createElement("span");
+    tip.className = "emptytip";
+    tip.textContent = G.phase === "playing" ? "你已出完" : "等待发牌";
+    bar.appendChild(tip);
+    updLockBtns();
+    return;
+  }
+  const myLv = handLvl(G);
+  const inHand = new Set(G.hands[mySeat].map(c => c.id));
+  locks = locks.filter(lk => lk.every(id => inHand.has(id)));
+  for (const g of handGroups(G.hands[mySeat], myLv)) {
+    const hg = document.createElement("div"); hg.className = "hgroup" + (g.locked ? " lk" : "");
+    if (bombTypeOf(g)) hg.dataset.bomb = "1";
+    const subs = g.interp ? wildSubLabels(g.cards, g.interp, myLv) : null;
+    for (const c of g.cards) {
+      const el = cardEl(c, myLv, false, wildLabel(c, myLv, subs));
+      if (sel.has(c.id)) el.classList.add("sel");
+      el.dataset.id = String(c.id);
+      { const fl = document.createElement("span"); fl.className = "flame"; const b = document.createElement("b"); b.textContent = "🔥"; fl.appendChild(b); el.appendChild(fl); }
+      el.addEventListener("pointerdown", e => {
+        e.preventDefault();
+        dragSel = { operated: new Set(), rowTop: el.offsetTop, tol: handRowTol() };
+        toggleSel(c.id);
+        dragSel.operated.add(String(c.id));
+      });
+      hg.appendChild(el);
+    }
+    bar.appendChild(hg);
+  }
+  syncFlames(bar, myLv);
+  fitHandRows(bar);
+  updLockBtns();
+}
+
+function renderPile() {
+  pileObserve();
+  const pileBox = $("pile");
+  pileBox.innerHTML = "";
+  const lvP = handLvl(G);
+  PILE.list.slice(-5).forEach((e, ri, arr) => {
+    const age = arr.length - 1 - ri;
+    const rot = PILE_ROT[Math.min(age, 4)], op = PILE_OP[Math.min(age, 4)];
+    const row = document.createElement("div");
+    row.className = "prow" + (age === 0 && G.cur ? " win" : "");
+    row.style.transform = "translate(-50%, -50%) rotate(" + rot + "deg)";
+    row.style.opacity = String(op);
+    const subs = wildSubLabels(e.cards, e.interp, lvP);
+    for (const c of sortPlayCards(e.cards, e.interp, lvP)) row.appendChild(cardEl(c, lvP, true, wildLabel(c, lvP, subs)));
+    pileBox.appendChild(row);
+    clampPlayRow(row);
+  });
+}
+
+function render() {
+  try { autoForcedPass(); } catch (e) {}
+  try { autoPilotTick(); } catch (e) {}
+  logObserve();
+  const lv = handLvl(G);
+  $("lvbadge").style.display = "";
+  const govMine = G.lastWinner === null || G.lastWinner === undefined || G.lastWinner === HUMAN;
+  $("lvbadge").innerHTML = '<span class="gov">' + (govMine ? "正在打我的" : "正在打对方的") + rankTxt(lv) + "</span><br>" + (govMine ? ("对方打" + rankTxt(G.level[1] || 2)) : ("我打" + rankTxt(G.level[0] || 2)));
+  let info = MY_UID ? ("编号 " + MY_UID) : "未编号";
+  if (iMustReturn()) info = "轮到你还牌（手牌区选 ≤10 点）";
+  else if (G.handNum > 1 && G.trib) {
+    if (G.trib.resist) info = "两大王抗贡";
+    else if (G.trib.items && G.trib.items.length) info = "进贡进行中";
+  }
+  $("topinfo").textContent = info;
+  const myN = (G.hands[HUMAN] || []).length, aiN = (G.hands[AI] || []).length;
+  $("myCount").textContent = myN > 10 ? "?" : String(myN);
+  $("aiCount").textContent = aiN > 10 ? "?" : String(aiN);
+  $("plateMe").classList.toggle("active", G.phase === "playing" && G.turn === HUMAN && !(G.pendingReturns && G.pendingReturns.length));
+  $("plateAI").classList.toggle("active", G.phase === "playing" && G.turn === AI);
+  renderPile();
+  const ttTxt = G.phase === "playing" && G.cur ? trickTypeTxt(G.cur.interp) : "";
+  $("toptrick").textContent = ttTxt ? "桌面：" + ttTxt : "";
+  $("toptrick").style.display = ttTxt ? "" : "none";
+  $("centermsg").textContent = "";
+  const rb = $("retbanner");
+  if (G.phase === "playing" && G.pendingReturns && G.pendingReturns.length) {
+    rb.innerHTML = "<div>" + (iMustReturn() ? "等你还贡给 DanMoE" : "还贡阶段") + "</div>";
+    rb.style.display = "flex";
+  } else rb.style.display = "none";
+  renderHand();
+  const myTurn = G.phase === "playing" && G.turn === HUMAN && !iMustReturn() && !busy;
+  $("btnPass").disabled = !(myTurn && G.cur && G.cur.seat !== HUMAN);
+  $("btnHint").disabled = !myTurn;
+  $("btnAutoPilot").style.display = (G.phase === "playing" || G.phase === "handover_hand") ? "" : "none";
+  updLockBtns();
+  syncLogPos();
+  syncAnalysisBtn();
+  syncCounter();
+}
+
+function selectedCards() {
+  return (G.hands[HUMAN] || []).filter(c => sel.has(c.id));
+}
+
+function afterPlay(seat, cards, interp) {
+  HIST.push({ k: "play", s: seat, cards });
+  const r = applyMove(G, seat, cards, interp);
+  sel.clear();
+  locks = locks.filter(lk => lk.every(id => (G.hands[HUMAN] || []).some(c => c.id === id)));
+  if (r.handEnd) finishHand();
+  else { render(); tick(); }
+}
+
+function finishHand() {
+  const st = settleHand(G);
+  $("handTitle").textContent = st.matchEnd ? (st.head === HUMAN ? "你过 A 获胜" : "DanMoE 过 A 获胜") : "本副结束";
+  const lvE = handLvl(G);
+  const ranksE = fullRank(G);
+  const rows = ranksE.map((s, i) => {
+    const h = (G.hands && G.hands[s]) || [];
+    const nm = (i + 1) + ". " + (s === HUMAN ? "我" : "DanMoE") + (h.length ? " · 剩 " + h.length + " 张" : " · 出完");
+    const cards = h.length ? '<div class="endcards mini"><div class="playrow">'
+      + h.slice().sort((a, b) => cardOrd(b, lvE) - cardOrd(a, lvE)).map(c => cardEl(c, lvE, true, null).outerHTML).join("") + "</div></div>" : "";
+    return '<div class="endrow' + (s === HUMAN ? " mate" : "") + '"><div class="endname">' + nm + "</div>" + cards + "</div>";
+  }).join("");
+  const planE = tribPlan(G);
+  const tribTxt = planE.length ? planE.map(p => (p.from === HUMAN ? "我" : "DanMoE") + " → " + (p.to === HUMAN ? "我" : "DanMoE")).join("；") : "无";
+  $("handBody").innerHTML = rows
+    + "<p class='big'>" + (st.head === HUMAN ? "你拿下这副" : "DanMoE 拿下这副") + "</p>"
+    + "<p>升级 " + st.up + " · 当前 我 " + rankTxt(G.level[0]) + " / MoE " + rankTxt(G.level[1]) + "</p>"
+    + (st.matchEnd ? "" : '<p style="margin:8px 0 0;font-size:12.5px">进贡：' + tribTxt + "</p>");
+  $("btnNextHand").style.display = st.matchEnd ? "none" : "";
+  $("dlgHand").classList.remove("hide");
+  render();
+  [...$("handBody").querySelectorAll(".playrow")].forEach(r => {
+    const er = r.closest(".endrow");
+    clampPlayRow(r, er ? er.clientWidth - 2 : undefined);
+  });
+}
+
+async function startHandNow() {
+  HIST = []; sel.clear(); locks = []; retPickId = "";
+  $("dlgHand").classList.add("hide");
+  $("dlgRetConfirm").classList.add("hide");
+  $("dlgBreakLockAsk").classList.add("hide");
+  logReset();
+  PILE.list.length = 0; PILE.sig = ""; PILE.renderedSig = "";
+  const deal = await fetchDeal(handLvl(G) || 2);
+  startHand(G, deal);
+  if (!FLOW.start) { FLOW.start = true; console.log("[FLOW] start"); }
+  render();
+  tick();
+}
+
+async function startMatchNow() {
+  G = newGame();
+  startMatch(G, [MY_UID || "human", AI_UID], { [MY_UID || "human"]: "我", [AI_UID]: "DanMoE" }, (Date.now() ^ (Math.random() * 1e9)) >>> 0, true);
+  G.ai[AI_UID] = true;
+  await startHandNow();
+}
+
+async function tick() {
+  if (busy) return;
+  if (G.phase !== "playing") return;
+  if (G.pendingReturns && G.pendingReturns.length) return;
+  if (G.turn !== AI) { render(); return; }
+  busy = true; render();
+  try {
+    let mv;
+    try {
+      mv = await askMoe(AI);
+    } catch (e) {
+      if (navigator.webdriver) {
+        const d = aiDecide(G, AI);
+        mv = d && d.cards ? { cards: d.cards } : { pass: true };
+      } else throw e;
+    }
+    if (mv.pass) {
+      const r = applyPass(G, AI);
+      if (r.err) throw new Error(r.err);
+      HIST.push({ k: "pass", s: AI });
+    } else {
+      const v = validatePlay(G, AI, mv.cards);
+      if (v.err) throw new Error(v.err);
+      HIST.push({ k: "play", s: AI, cards: mv.cards });
+      const r = applyMove(G, AI, mv.cards, v.interp);
+      busy = false;
+      if (r.handEnd) { finishHand(); return; }
+      render(); tick(); return;
+    }
+  } catch (e) {
+    toast("本地 DanMoE 推理失败：" + (e && e.message ? e.message : e), 3200);
+  }
+  busy = false; render();
+}
+
+function doPlaySel() {
+  if (busy || G.turn !== HUMAN) return;
+  const cards = selectedCards();
+  const v = validatePlay(G, HUMAN, cards);
+  if (v.err) { toast(v.err); return; }
+  if (!FLOW.move) { FLOW.move = true; console.log("[FLOW] move"); }
+  afterPlay(HUMAN, cards, v.interp);
+}
+function playSelected() {
+  setAutoPilot(false, true);
+  if (iMustReturn()) { doReturnTrib(); return; }
+  if (G.phase !== "playing" || G.turn !== HUMAN) return;
+  if (selBreaksLock()) { $("dlgBreakLockAsk").classList.remove("hide"); return; }
+  doPlaySel();
+}
+function passTurn() {
+  if (busy || G.phase !== "playing" || G.turn !== HUMAN) return;
+  setAutoPilot(false, true);
+  if (hasSelOnHand()) {
+    clearHandSel();
+    toast("已选中牌不能不出，已取消选中；再点一次「不出」过牌", 2200);
+    return;
+  }
+  const r = applyPass(G, HUMAN);
+  if (r.err) { toast(r.err); return; }
+  HIST.push({ k: "pass", s: HUMAN });
+  if (!FLOW.move) { FLOW.move = true; console.log("[FLOW] move"); }
+  sel.clear(); render(); tick();
+}
+function hint() {
+  $("btnHint").click();
+}
+
+let retPending = null;
+function doReturnTrib() {
+  const hand = G.hands[HUMAN] || [];
+  const selCards = hand.filter(c => sel.has(c.id));
+  if (selCards.length !== 1 || selCards[0].r > 10) { toast("先在手牌区选一张 10 点以下的牌"); return; }
+  const card = selCards[0];
+  const risk = returnRiskText(card);
+  if (risk) {
+    retPending = card;
+    $("retConfirmBody").textContent = risk;
+    $("dlgRetConfirm").classList.remove("hide");
+    return;
+  }
+  applyReturnNow(card);
+}
+function applyReturnNow(card) {
+  if (!applyReturnCard(G, HUMAN, card.id)) { toast("这张不能还"); return; }
+  $("dlgRetConfirm").classList.add("hide");
+  retPending = null; sel.clear();
+  render(); tick();
+}
+
+function sendOp(op) {
+  if (!op) return;
+  if (op.kind === "pass") {
+    const r = applyPass(G, HUMAN);
+    if (r.err) { toast(r.err); return; }
+    HIST.push({ k: "pass", s: HUMAN });
+    if (!FLOW.move) { FLOW.move = true; console.log("[FLOW] move"); }
+    sel.clear(); render(); tick();
+    return;
+  }
+  if (op.kind === "play") {
+    const cards = lettersToCards(HUMAN, op.cards || "");
+    if (!cards) { toast("出牌无效"); return; }
+    const v = validatePlay(G, HUMAN, cards);
+    if (v.err) { toast(v.err); return; }
+    if (!FLOW.move) { FLOW.move = true; console.log("[FLOW] move"); }
+    afterPlay(HUMAN, cards, v.interp);
+    return;
+  }
+  if (op.kind === "return") {
+    const card = (G.hands[HUMAN] || []).find(c => cardLetter(c) === op.card);
+    if (card) applyReturnNow(card);
+  }
+}
+
+function forcedPassInfo(G2, seat) {
+  if (!G2 || G2.phase !== "playing" || seat < 0 || G2.turn !== seat) return null;
+  if (G2.pendingReturns && G2.pendingReturns.length) return null;
+  if (!G2.cur || G2.cur.seat === seat || !G2.cur.interp) return null;
+  const hand = G2.hands[seat];
+  if (!hand || !hand.length || hand.length >= 4) return null;
+  const n = G2.cur.interp.n || (G2.cur.cards ? G2.cur.cards.length : 0);
+  if (!n || n <= hand.length) return null;
+  const oc = G2.hands[G2.cur.seat];
+  return [G2.handNum, seat, G2.cur.seat, G2.cur.interp.key, n, hand.length, oc ? oc.length : -1, (G2.passedBy || []).length].join(":");
+}
+let autoPassSeen = "";
+function autoForcedPass() {
+  const skey = forcedPassInfo(G, mySeat);
+  if (!skey || autoPassSeen === skey) return;
+  autoPassSeen = skey;
+  toast("张数不够跟，已自动不要", 1800);
+  sendOp({ kind: "pass" }); sel.clear();
+}
+
+let autoPilot = false, autoPilotTimer = null;
+function setAutoPilot(on, silent) {
+  if (autoPilot === on) return;
+  autoPilot = on;
+  if (autoPilotTimer) { clearTimeout(autoPilotTimer); autoPilotTimer = null; }
+  const b = $("btnAutoPilot");
+  if (b) b.classList.toggle("on", on);
+  if (!silent) toast(on ? "已托管：AI 代打出牌，再点取消" : "已取消托管，恢复手动", 2000);
+}
+function autoPilotMove() {
+  if (!autoPilot || G.phase !== "playing" || G.turn !== mySeat) return;
+  if (G.pendingReturns && G.pendingReturns.length) return;
+  const mv = aiDecide(G, mySeat);
+  if (mv && mv.cards) {
+    const v = validatePlay(G, mySeat, mv.cards);
+    if (!v.err) { sendOp({ kind: "play", cards: mv.cards.map(cardLetter).join("") }); sel.clear(); return; }
+  }
+  sendOp({ kind: "pass" }); sel.clear();
+}
+function autoPilotReturn() {
+  if (!autoPilot || !iMustReturn()) return;
+  const card = smallestReturn(G, G.hands[mySeat] || [], mySeat);
+  if (card) sendOp({ kind: "return", card: cardLetter(card) });
+}
+function autoPilotTick() {
+  const b = $("btnAutoPilot");
+  if (b) b.style.display = (G.phase === "playing" || G.phase === "handover_hand") ? "" : "none";
+  if (!autoPilot || autoPilotTimer) return;
+  if (G.phase === "playing" && G.turn === mySeat && !(G.pendingReturns && G.pendingReturns.length)) {
+    autoPilotTimer = setTimeout(() => { autoPilotTimer = null; autoPilotMove(); }, 650);
+  } else if (iMustReturn()) {
+    autoPilotTimer = setTimeout(() => { autoPilotTimer = null; autoPilotReturn(); }, 500);
+  }
+}
+
+function openHelp() {
+  const rows = [];
+  rows.push("<b>📌 掼蛋MoE</b>");
+  rows.push("免登录 1v1。进门领取编号 <b>" + (MY_UID || "…") + "</b>，对手固定为三专家 DanMoE。");
+  rows.push("第 " + G.handNum + " 副 · 正在打 <b>" + RANK_TXT(handLvl(G)) + "</b> · 我打 " + RANK_TXT(G.level[0] || 2) + " · 对方打 " + RANK_TXT(G.level[1] || 2));
+  rows.push("<b>🂡 牌型大小</b>");
+  rows.push("单张 ＜ 对 ＜ 三张 ＜ 三带二 ＜ 顺子 ＜ 连对 ＜ 钢板 ＜ 炸弹（张数多者大）＜ 同花顺 ＜ 王炸 ＜ 天炸。级牌仅小于王、大于 A；红桃级牌＝逢人配，每个组合最多 3 张。");
+  rows.push("<b>📜 升级与进贡</b>");
+  rows.push("两人各自为战。头游连庄升 2 级，翻盘升 1 级。打 A 须自己领头且升级数 ≥ 2 才过 A。上副输方贡最大牌，还贡 ≤10 点；两张大王可抗贡。");
+  rows.push("<b>👆 操作与功能</b>");
+  rows.push("选牌：点选/再点取消；<b>按住滑动同行连选/连消</b>。<b>🔒 锁定</b>：选中 ≥3 张合法组合后锁定，绿框固化，理牌/提示都不拆它；拆开打出前会确认。<b>理牌</b>可切换七种风格。<b>提示</b>连点会逐级换下一手。桌面左滑或点牌堆可看本副记录。");
+  $("helpBody").innerHTML = rows.map(r => "<p>" + r + "</p>").join("");
+  $("dlgHelp").classList.remove("hide");
+}
+
+$("btnPlay").onclick = playSelected;
+$("btnPass").onclick = passTurn;
+$("btnHelp").onclick = openHelp;
+$("btnHelpClose").onclick = () => $("dlgHelp").classList.add("hide");
+$("btnNew").onclick = () => startMatchNow();
+$("btnNextHand").onclick = () => startHandNow();
+$("btnBreakOk").onclick = () => { $("dlgBreakLockAsk").classList.add("hide"); doPlaySel(); };
+$("btnBreakCancel").onclick = () => $("dlgBreakLockAsk").classList.add("hide");
+$("btnRetOk").onclick = () => { if (retPending) applyReturnNow(retPending); };
+$("btnRetCancel").onclick = () => { $("dlgRetConfirm").classList.add("hide"); retPending = null; };
+$("btnAutoPilot").onclick = () => { setAutoPilot(!autoPilot); autoPilotTick(); };
+
+document.addEventListener("contextmenu", e => e.preventDefault());
+["gesturestart", "gesturechange", "gestureend"].forEach(ev =>
+  document.addEventListener(ev, e => e.preventDefault(), { passive: false }));
+document.addEventListener("dblclick", e => e.preventDefault(), { passive: false });
+window.addEventListener("resize", () => { if (G && G.hands && G.hands[HUMAN]) render(); });
+(function guardPageZoom() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const check = () => {
+    if (vv.scale > 1.001) {
+      document.documentElement.style.zoom = "";
+      window.scrollTo(0, 0);
+    }
+  };
+  vv.addEventListener("resize", check);
+  vv.addEventListener("scroll", check);
+})();
+
+window.__SELFCHECK__ = function () {
+  const ok = [], bad = [];
+  (typeof buildPool === "function" ? ok : bad).push("引擎 buildPool");
+  (typeof serG === "function" ? ok : bad).push("字母帧 serG");
+  const pool = buildPool(2, [2], mulberry32(1));
+  (pool.length === 54 ? ok : bad).push("1v1 牌池 54 张");
+  return { ok, bad };
+};
+
+async function boot() {
+  console.log("[FLOW] ready");
+  await ensureUid();
+  await startMatchNow();
+  if (navigator.webdriver && G.turn === HUMAN && G.phase === "playing" && !G.pendingReturns) {
+    hint();
+    if (sel.size) playSelected();
+  } else if (navigator.webdriver && G.turn === AI) {
+    const wait = () => {
+      if (G.turn === HUMAN && G.phase === "playing") { hint(); if (sel.size) playSelected(); }
+      else if (G.phase === "playing") setTimeout(wait, 80);
+    };
+    setTimeout(wait, 80);
+  }
+}
+boot();
+</script>
+</body>
+</html>

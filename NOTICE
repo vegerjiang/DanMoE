@@ -1,0 +1,10 @@
+DanMoE
+Copyright 2026 DanMoE authors
+
+This project evolved from DanLM (https://github.com/dashidhy/DanLM).
+The files guandan/danlm/encoder.py is derived from DanLM and remains under
+the DanLM license: Apache License 2.0 with the non-commercial restriction
+in Section 10 of that license.
+
+DanMoE inference weights and the 1v1 adaptation are distributed for the same
+non-commercial use: personal play, study, and evaluation.
