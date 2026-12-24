@@ -29,14 +29,15 @@ except ImportError as e:
     )
     sys.exit(1)
 
-from guandan.replay1v1 import argmax_to_act, replay_decide_pack
+from guandan.endgame_expert import resolve_play_index
+from guandan.replay1v1 import argmax_to_act, replay_decide_state
 
 MODELS = os.path.join(ROOT, "models")
 WEB = os.path.join(ROOT, "web")
 ROUTE_CUTS = (18, 36)
 INFER_LOCK = threading.Lock()
 SESS = []
-VERSION = "AI_1v1.3.0001"
+VERSION = "AI_1v1.3.0002"
 
 
 def route_expert(played: int) -> int:
@@ -59,8 +60,10 @@ def infer(toks, feats, played=0):
 
 
 def decide(frame, hist, seat):
-    toks, feats, legal, can_pass, played = replay_decide_pack(frame, hist, seat)
-    return argmax_to_act(int(np.argmax(infer(toks, feats, played))), legal, can_pass)
+    g, toks, feats, legal, can_pass, played = replay_decide_state(frame, hist, seat)
+    q = infer(toks, feats, played)
+    idx, _why = resolve_play_index(g, seat, legal, can_pass, q=q)
+    return argmax_to_act(idx, legal, can_pass)
 
 
 def load_sessions():

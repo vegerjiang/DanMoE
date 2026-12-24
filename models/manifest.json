@@ -1,11 +1,11 @@
 {
- "version": "AI_1v1.3.0001",
- "created": "2026-12-24 02:10:15",
- "cycle": 465,
- "step": 1396944,
- "ckpt_sha256": "7f486d69395037bbf58b75165ccf13c460e9f3bc6ebacc19d78a4d09f26581af",
- "onnx_sha256": "318dc892d84e87d3b80f5e6a487b196087dc2b7792d58755eb59ee84b7339705",
- "golden_n": 1409,
+ "version": "AI_1v1.3.0002",
+ "created": "2026-12-24 16:59:51",
+ "cycle": 102,
+ "step": 298691,
+ "ckpt_sha256": "22bc140a2950cd71654bf1850248a3c60f54480727d0a1c346d7273ea9f3a0f3",
+ "onnx_sha256": "6190d71cd60adb783793deb811e06b85f25c78352bffe615e93d5c3436c7ea06",
+ "golden_n": 1368,
  "feat_dim": 134,
  "vocab": 91,
  "experts": 3,
@@ -13,5 +13,5 @@
   18,
   36
  ],
- "note": "DanMoE 三专家 cycle465（v1 78.5% / v2 64% / v4 72.5% / v5 59.5% @200副考试）"
+ "note": "DanMoE 三专家 cycle102（v1 78.5% / v2 70.5% / v4 72.5% / v5 67.5% @200副考试）；打牌先走残局必胜线"
 }

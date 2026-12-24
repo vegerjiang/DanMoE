@@ -94,6 +94,7 @@ def rebuild(frame: str, hist: str):
         if kind == "pass":
             r = g.apply_pass(seat)
             assert "err" not in r, f"重放过牌失败: {r}"
+            g._events.append({"kind": "pass", "seat": seat})
             ep.observe_play(seat, [], {"type": "pass"}, [len(h) for h in g.hands])
         else:
             cards = _match_letters(g.hands[seat], letters)
@@ -101,6 +102,9 @@ def rebuild(frame: str, hist: str):
             assert "err" not in v, f"重放出牌非法: {v}"
             r = g.apply_move(seat, cards, v["interp"])
             assert not r.get("handEnd"), "hist 不应包含终局着法"
+            g._events.append({"kind": "play", "seat": seat, "interp": v["interp"],
+                              "ranks": sorted({c.r for c in cards}),
+                              "cards": list(cards)})
             ep.observe_play(seat, cards, v["interp"], [len(h) for h in g.hands])
 
     # ---- 交叉断言：末态必须与 frame 一致（手牌含序）----
@@ -168,3 +172,12 @@ def replay_decide_pack(frame: str, hist: str, seat: int):
     played = 54 - sum(len(h) for h in g.hands)
     toks, feats, legal, can_pass = decide_inputs(g, ep, seat)
     return toks, feats, legal, can_pass, played
+
+
+def replay_decide_state(frame: str, hist: str, seat: int):
+    """重建后同时给出局面，供残局专家先判必胜线。"""
+    g, ep = rebuild(frame, hist)
+    assert g.turn == seat, f"帧 turn {g.turn} != 请求 seat {seat}"
+    played = 54 - sum(len(h) for h in g.hands)
+    toks, feats, legal, can_pass = decide_inputs(g, ep, seat)
+    return g, toks, feats, legal, can_pass, played

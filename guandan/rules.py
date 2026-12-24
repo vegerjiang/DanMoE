@@ -276,12 +276,13 @@ def gen_follows(hand: List[Card], req: Dict, lvl: int, tot_j: int) -> List[Tuple
 
     if req["type"] in ("pair", "triple"):
         k = 2 if req["type"] == "pair" else 3
-        for r in range(2, 15):
+        for r in list(range(2, 15)) + [100, 101]:
             key = ord_val(r, lvl)
             if key <= req["key"]:
                 continue
             real = count_r(r)
-            if real + wilds >= k:
+            w = wilds if r <= 14 else 0  # 逢人配不能替王
+            if real + w >= k:
                 mv = pick_r(r, min(real, k)) + (take_w(k - real) if real < k else [])
                 put(mv, {"type": req["type"], "n": k, "key": key, "main": r})
 
@@ -299,19 +300,21 @@ def gen_follows(hand: List[Card], req: Dict, lvl: int, tot_j: int) -> List[Tuple
                 k += 1
 
     if req["type"] == "triple2":
-        for rt in range(2, 15):
+        for rt in list(range(2, 15)) + [100, 101]:
             key = ord_val(rt, lvl)
             if key <= req["key"]:
                 continue
             realt = count_r(rt)
-            if realt + wilds < 3:
+            wt = wilds if rt <= 14 else 0
+            if realt + wt < 3:
                 continue
-            use_w3 = max(0, 3 - realt)
+            use_w3 = max(0, 3 - realt) if rt <= 14 else 0
+            left_w = wilds - use_w3
             for rp in range(2, 15):
                 if rp == rt:
                     continue
                 realp = count_r(rp)
-                if realp + (wilds - use_w3) < 2:
+                if realp + left_w < 2:
                     continue
                 use_wp = max(0, 2 - realp)
                 mv = (pick_r(rt, min(realt, 3)) + take_w(use_w3)
@@ -409,7 +412,8 @@ def gen_follows(hand: List[Card], req: Dict, lvl: int, tot_j: int) -> List[Tuple
 
 
 def gen_leads(hand: List[Card], lvl: int) -> List[Tuple[List[Card], Dict]]:
-    """领出枚举。"""
+    """领出枚举。逢人配可补对子、三张、三带二、炸弹、顺子、同花顺、连对、钢板。
+    王可组单张、同点对子/三张；四张及以上王按张数组王炸。"""
     out: List[Tuple[List[Card], Dict]] = []
     nw = [c for c in hand if not is_wild(c, lvl)]
     wild_cards = [c for c in hand if is_wild(c, lvl)]
@@ -417,51 +421,96 @@ def gen_leads(hand: List[Card], lvl: int) -> List[Tuple[List[Card], Dict]]:
     for c in nw:
         by_r.setdefault(c.r, []).append(c)
     cnt = lambda r: len(by_r.get(r, []))
-    wilds = len(wild_cards)
+    wilds = min(len(wild_cards), 3)  # 与 parseSel / genFollows 的逢人配上限一致
+
+    def pick(r: int, k: int) -> List[Card]:
+        return by_r.get(r, [])[:k]
+
+    def with_wild(cards: List[Card], need: int) -> List[Card]:
+        return cards + (wild_cards[:need] if need > 0 else [])
 
     for r in list(range(2, 15)) + [100, 101]:
-        if cnt(r) + (wilds if r <= 14 else 0) >= 1:
+        if cnt(r) + (len(wild_cards) if r <= 14 else 0) >= 1:
             cards = [by_r[r][0]] if by_r.get(r) else [wild_cards[0]]
             out.append((cards, {"type": "single", "n": 1, "key": ord_val(r, lvl), "main": r}))
-    for r in range(2, 15):
-        if cnt(r) >= 2:
-            out.append((by_r[r][:2], {"type": "pair", "n": 2, "key": ord_val(r, lvl), "main": r}))
-    for r in range(2, 15):
-        if cnt(r) >= 3:
-            best = None
-            for rp in range(2, 15):
-                if rp == r:
-                    continue
-                if cnt(rp) >= 2 and (best is None or ord_val(rp, lvl) < ord_val(best, lvl)):
-                    best = rp
-            cs3 = by_r[r][:3]
-            out.append((cs3, {"type": "triple", "n": 3, "key": ord_val(r, lvl), "main": r}))
-            if best is not None:
-                out.append((cs3 + by_r[best][:2],
-                            {"type": "triple2", "n": 5, "key": ord_val(r, lvl), "main": r, "pairRank": best}))
+    for r in list(range(2, 15)) + [100, 101]:
+        real = cnt(r)
+        w = wilds if r <= 14 else 0  # 逢人配不能替王
+        if real + w >= 2:
+            out.append((with_wild(pick(r, min(real, 2)), max(0, 2 - real) if r <= 14 else 0),
+                        {"type": "pair", "n": 2, "key": ord_val(r, lvl), "main": r}))
+    for r in list(range(2, 15)) + [100, 101]:
+        realt = cnt(r)
+        wt = wilds if r <= 14 else 0
+        if realt + wt < 3:
+            continue
+        use_w3 = max(0, 3 - realt) if r <= 14 else 0
+        cs3 = with_wild(pick(r, min(realt, 3)), use_w3)
+        best = None
+        best_pair: List[Card] = []
+        left_w = wilds - use_w3
+        for rp in range(2, 15):
+            if rp == r:
+                continue
+            realp = cnt(rp)
+            if realp + left_w < 2:
+                continue
+            if best is None or ord_val(rp, lvl) < ord_val(best, lvl):
+                best = rp
+                best_pair = pick(rp, min(realp, 2)) + wild_cards[use_w3:use_w3 + max(0, 2 - realp)]
+        out.append((cs3, {"type": "triple", "n": 3, "key": ord_val(r, lvl), "main": r}))
+        if best is not None:
+            out.append((cs3 + best_pair,
+                        {"type": "triple2", "n": 5, "key": ord_val(r, lvl), "main": r, "pairRank": best}))
     for k in range(4, 28):
         for r in range(2, 15):
-            if cnt(r) >= k:
-                out.append((by_r[r][:k], {"type": "bomb", "n": k, "key": ord_val(r, lvl), "main": r}))
+            real = cnt(r)
+            if real + wilds >= k:
+                out.append((with_wild(pick(r, min(real, k)), max(0, k - real)),
+                            {"type": "bomb", "n": k, "key": ord_val(r, lvl), "main": r}))
     for w in range(1, 11):
         rs = _win_ranks(w)
-        if all(cnt(r) > 0 for r in rs):
-            out.append(([by_r[r][0] for r in rs], {"type": "straight", "n": 5, "key": w + 4, "win": w}))
+        miss = sum(1 for r in rs if cnt(r) == 0)
+        if miss <= wilds:
+            mv = [pick(r, 1)[0] for r in rs if cnt(r) > 0] + wild_cards[:miss]
+            out.append((mv, {"type": "straight", "n": 5, "key": w + 4, "win": w}))
         for s in range(4):
             have = [next((c for c in nw if c.r == r and c.s == s), None) for r in rs]
-            if all(c is not None for c in have):
-                out.append((have, {"type": "flush", "n": 5, "key": w + 4, "win": w}))
+            miss_f = sum(1 for c in have if c is None)
+            if miss_f <= wilds:
+                out.append(([c for c in have if c is not None] + wild_cards[:miss_f],
+                            {"type": "flush", "n": 5, "key": w + 4, "win": w}))
     for w in range(1, 13):
         rs = [pos_to_rank(w + i) for i in range(3)]
-        if all(cnt(r) >= 2 for r in rs):
-            out.append(([c for r in rs for c in by_r[r][:2]], {"type": "pairs", "n": 6, "key": w + 2, "win": w}))
+        miss = sum(max(0, 2 - cnt(r)) for r in rs)
+        if miss <= wilds:
+            mv: List[Card] = []
+            wi = 0
+            for r in rs:
+                real = min(cnt(r), 2)
+                mv += pick(r, real)
+                need = 2 - real
+                if need > 0:
+                    mv += wild_cards[wi:wi + need]
+                    wi += need
+            out.append((mv, {"type": "pairs", "n": 6, "key": w + 2, "win": w}))
     for w in range(1, 14):
         rs = [pos_to_rank(w + i) for i in range(2)]
-        if all(cnt(r) >= 3 for r in rs):
-            out.append(([c for r in rs for c in by_r[r][:3]], {"type": "plates", "n": 6, "key": w + 1, "win": w}))
+        miss = sum(max(0, 3 - cnt(r)) for r in rs)
+        if miss <= wilds:
+            mv = []
+            wi = 0
+            for r in rs:
+                real = min(cnt(r), 3)
+                mv += pick(r, real)
+                need = 3 - real
+                if need > 0:
+                    mv += wild_cards[wi:wi + need]
+                    wi += need
+            out.append((mv, {"type": "plates", "n": 6, "key": w + 1, "win": w}))
     jok = [c for c in hand if is_joker(c)]
-    if len(jok) >= 4:
-        out.append((jok[:4], {"type": "joker", "n": 4, "key": 4}))
+    for k in range(4, len(jok) + 1):
+        out.append((jok[:k], {"type": "joker", "n": k, "key": k}))
     return out
 
 

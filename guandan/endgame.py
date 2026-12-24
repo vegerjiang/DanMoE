@@ -510,7 +510,8 @@ def solve(g, seat, ctx, is_lead) -> Optional[Dict]:
             return None
         if not parse_sel(rs["cards"], lvl):
             return None
-        return {"cards": rs["cards"], "scene": f"opp{thr}-lead", "why": rs["why"]}
+        return {"cards": rs["cards"], "scene": f"opp{thr}-lead", "why": rs["why"],
+                "win": True}
 
     r = solve_lead_plan(g.hands[seat], lvl) if is_lead else solve_follow_plan(g, seat, lvl)
     if not r or not r["cards"]:
@@ -521,4 +522,4 @@ def solve(g, seat, ctx, is_lead) -> Optional[Dict]:
     if not parse_sel(r["cards"], lvl):
         return None
     return {"cards": r["cards"], "scene": "opp1-lead" if is_lead else "opp1-follow",
-            "why": r.get("why", "")}
+            "why": r.get("why", ""), "win": bool(r.get("win"))}

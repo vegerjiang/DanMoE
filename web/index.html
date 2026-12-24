@@ -580,10 +580,11 @@ function genFollows(hand, req, lvl, totJ) {
   }
   if (req.type === "pair" || req.type === "triple") {
     const k = req.type === "pair" ? 2 : 3;
-    for (let r = 2; r <= 14; r++) {
+    for (const r of [...Array(13)].map((_, i) => i + 2).concat([100, 101])) {
       const key = ordVal(r, lvl); if (key <= req.key) continue;
       const real = countR(r);
-      if (real + wilds >= k) put(pickR(r, Math.min(real, k)).concat(real < k ? takeW(k - real) : []), { type: req.type, n: k, key, main: r });
+      const w = r <= 14 ? wilds : 0;   // 逢人配不能替王
+      if (real + w >= k) put(pickR(r, Math.min(real, k)).concat(real < k ? takeW(k - real) : []), { type: req.type, n: k, key, main: r });
     }
   }
   if (isBombT(req.type)) {   // 跟炸弹/王炸/同花顺：枚举能压的普通炸（同花顺需 6+ 张炸）
@@ -597,10 +598,10 @@ function genFollows(hand, req, lvl, totJ) {
     }
   }
   if (req.type === "triple2") {
-    for (let rt = 2; rt <= 14; rt++) {
+    for (const rt of [...Array(13)].map((_, i) => i + 2).concat([100, 101])) {
       const key = ordVal(rt, lvl); if (key <= req.key) continue;
-      const realt = countR(rt); if (realt + wilds < 3) continue;
-      const useW3 = Math.max(0, 3 - realt);
+      const realt = countR(rt); const wt = rt <= 14 ? wilds : 0; if (realt + wt < 3) continue;
+      const useW3 = rt <= 14 ? Math.max(0, 3 - realt) : 0;
       for (let rp = 2; rp <= 14; rp++) {
         if (rp === rt) continue;
         const realp = countR(rp); if (realp + (wilds - useW3) < 2) continue;
@@ -680,31 +681,67 @@ function genLeads(hand, lvl) {
   const nw = hand.filter(c => !isWild(c, lvl));
   const wildCards = hand.filter(c => isWild(c, lvl));
   const byR = new Map(); for (const c of nw) { if (!byR.has(c.r)) byR.set(c.r, []); byR.get(c.r).push(c); }
-  const cnt = r => (byR.get(r) || []).length, wilds = wildCards.length;
-  for (const r of [...Array(13)].map((_, i) => i + 2).concat([100, 101])) if (cnt(r) + (r <= 14 ? wilds : 0) >= 1)
+  const cnt = r => (byR.get(r) || []).length;
+  const wilds = Math.min(wildCards.length, 3);   // 与 parseSel / genFollows 的逢人配上限一致
+  const pick = (r, k) => (byR.get(r) || []).slice(0, k);
+  const withWild = (cards, need) => cards.concat(need > 0 ? wildCards.slice(0, need) : []);
+  for (const r of [...Array(13)].map((_, i) => i + 2).concat([100, 101])) if (cnt(r) + (r <= 14 ? wildCards.length : 0) >= 1)
     out.push({ cards: (byR.get(r) || [])[0] ? [(byR.get(r))[0]] : [wildCards[0]], interp: { type: "single", n: 1, key: ordVal(r, lvl), main: r } });
-  for (let r = 2; r <= 14; r++) if (cnt(r) >= 2) out.push({ cards: (byR.get(r)).slice(0, 2), interp: { type: "pair", n: 2, key: ordVal(r, lvl), main: r } });
-  for (let r = 2; r <= 14; r++) if (cnt(r) >= 3) {
-    let best = null;
-    for (let rp = 2; rp <= 14; rp++) { if (rp === r) continue; if (cnt(rp) >= 2 && (best === null || ordVal(rp, lvl) < ordVal(best, lvl))) best = rp; }
-    const cs3 = (byR.get(r)).slice(0, 3);
-    out.push({ cards: cs3, interp: { type: "triple", n: 3, key: ordVal(r, lvl), main: r } });
-    if (best !== null) out.push({ cards: cs3.concat((byR.get(best)).slice(0, 2)), interp: { type: "triple2", n: 5, key: ordVal(r, lvl), main: r, pairRank: best } });
+  for (const r of [...Array(13)].map((_, i) => i + 2).concat([100, 101])) {
+    const real = cnt(r);
+    const w = r <= 14 ? wilds : 0;   // 逢人配不能替王
+    if (real + w >= 2) out.push({ cards: withWild(pick(r, Math.min(real, 2)), r <= 14 ? Math.max(0, 2 - real) : 0), interp: { type: "pair", n: 2, key: ordVal(r, lvl), main: r } });
   }
-  for (let k = 4; k <= 27; k++) for (let r = 2; r <= 14; r++) if (cnt(r) >= k) out.push({ cards: (byR.get(r)).slice(0, k), interp: { type: "bomb", n: k, key: ordVal(r, lvl), main: r } });
+  for (const r of [...Array(13)].map((_, i) => i + 2).concat([100, 101])) {
+    const realt = cnt(r); const wt = r <= 14 ? wilds : 0; if (realt + wt < 3) continue;
+    const useW3 = r <= 14 ? Math.max(0, 3 - realt) : 0;
+    const cs3 = withWild(pick(r, Math.min(realt, 3)), useW3);
+    let best = null, bestPair = [];
+    for (let rp = 2; rp <= 14; rp++) {
+      if (rp === r) continue;
+      const realp = cnt(rp); if (realp + (wilds - useW3) < 2) continue;
+      if (best === null || ordVal(rp, lvl) < ordVal(best, lvl)) {
+        best = rp;
+        bestPair = pick(rp, Math.min(realp, 2)).concat(wildCards.slice(useW3, useW3 + Math.max(0, 2 - realp)));
+      }
+    }
+    out.push({ cards: cs3, interp: { type: "triple", n: 3, key: ordVal(r, lvl), main: r } });
+    if (best !== null) out.push({ cards: cs3.concat(bestPair), interp: { type: "triple2", n: 5, key: ordVal(r, lvl), main: r, pairRank: best } });
+  }
+  for (let k = 4; k <= 27; k++) for (let r = 2; r <= 14; r++) {
+    const real = cnt(r);
+    if (real + wilds >= k) out.push({ cards: withWild(pick(r, Math.min(real, k)), Math.max(0, k - real)), interp: { type: "bomb", n: k, key: ordVal(r, lvl), main: r } });
+  }
   const winRanks = w => { const rs = []; for (let p = w; p < w + 5; p++) rs.push(posToRank(p)); return rs; };
   for (let w = 1; w <= 10; w++) {
     const rs = winRanks(w); const miss = rs.filter(r => cnt(r) === 0).length;
-    if (miss === 0) out.push({ cards: rs.map(r => (byR.get(r))[0]), interp: { type: "straight", n: 5, key: w + 4, win: w } });
+    if (miss <= wilds) out.push({ cards: rs.map(r => pick(r, 1)[0]).filter(Boolean).concat(wildCards.slice(0, miss)), interp: { type: "straight", n: 5, key: w + 4, win: w } });
     for (let s = 0; s < 4; s++) {
       const have = rs.map(r => nw.find(c => c.r === r && c.s === s));
-      if (have.every(Boolean)) out.push({ cards: have, interp: { type: "flush", n: 5, key: w + 4, win: w } });
+      const missF = have.filter(c => !c).length;
+      if (missF <= wilds) out.push({ cards: have.filter(Boolean).concat(wildCards.slice(0, missF)), interp: { type: "flush", n: 5, key: w + 4, win: w } });
     }
   }
-  for (let w = 1; w <= 12; w++) { const rs = [0, 1, 2].map(i => posToRank(w + i)); if (rs.every(r => cnt(r) >= 2)) out.push({ cards: rs.flatMap(r => (byR.get(r)).slice(0, 2)), interp: { type: "pairs", n: 6, key: w + 2, win: w } }); }
-  for (let w = 1; w <= 13; w++) { const rs = [0, 1].map(i => posToRank(w + i)); if (rs.every(r => cnt(r) >= 3)) out.push({ cards: rs.flatMap(r => (byR.get(r)).slice(0, 3)), interp: { type: "plates", n: 6, key: w + 1, win: w } }); }
+  for (let w = 1; w <= 12; w++) {
+    const rs = [0, 1, 2].map(i => posToRank(w + i));
+    let miss = 0; for (const r of rs) miss += Math.max(0, 2 - cnt(r));
+    if (miss <= wilds) {
+      const mv = []; let wi = 0;
+      for (const r of rs) { const real = Math.min(cnt(r), 2); mv.push(...pick(r, real)); const need = 2 - real; if (need > 0) { mv.push(...wildCards.slice(wi, wi + need)); wi += need; } }
+      out.push({ cards: mv, interp: { type: "pairs", n: 6, key: w + 2, win: w } });
+    }
+  }
+  for (let w = 1; w <= 13; w++) {
+    const rs = [0, 1].map(i => posToRank(w + i));
+    let miss = 0; for (const r of rs) miss += Math.max(0, 3 - cnt(r));
+    if (miss <= wilds) {
+      const mv = []; let wi = 0;
+      for (const r of rs) { const real = Math.min(cnt(r), 3); mv.push(...pick(r, real)); const need = 3 - real; if (need > 0) { mv.push(...wildCards.slice(wi, wi + need)); wi += need; } }
+      out.push({ cards: mv, interp: { type: "plates", n: 6, key: w + 1, win: w } });
+    }
+  }
   const jok = hand.filter(isJoker);
-  if (jok.length >= 4) out.push({ cards: jok.slice(0, 4), interp: { type: "joker", n: 4, key: 4 } });
+  for (let k = 4; k <= jok.length; k++) out.push({ cards: jok.slice(0, k), interp: { type: "joker", n: k, key: k } });
   return out;
 }
 /* N 人牌池（王与当级红桃永不去除） */

@@ -698,9 +698,10 @@ def _make_v4(plan_style=2, reserve_opp_max=7, endgame=True):
             follows = gen_follows(my, g.cur["interp"], lvl, tot_j)
             follows = [{"cards": cs, "interp": it} for cs, it in follows]
             follows = [f for f in follows if f["interp"]["type"] != "joker"]  # ③ 王不成炸
-            if g.cur["interp"]["type"] == "pair":                            # 补王对
+            if g.cur["interp"]["type"] == "pair":                            # 补王对（引擎已产则跳过）
+                have = {sig_of(f["cards"]) for f in follows}
                 for jp in jc_p:
-                    if jp["interp"]["key"] > g.cur["interp"]["key"]:
+                    if jp["interp"]["key"] > g.cur["interp"]["key"] and sig_of(jp["cards"]) not in have:
                         follows.append(jp)
             if not follows:
                 return None
@@ -1408,8 +1409,9 @@ def make_v5(patch=None):
         if joker_win and joker_bombs:
             return {"cards": joker_bombs[0]["cards"]}
         if g.cur["interp"]["type"] == "pair":
+            have = {sig_of(f["cards"]) for f in follows}
             for jp in plan["jcP"]:
-                if jp["interp"]["key"] > g.cur["interp"]["key"]:
+                if jp["interp"]["key"] > g.cur["interp"]["key"] and sig_of(jp["cards"]) not in have:
                     follows.append({"cards": jp["cards"], "interp": jp["interp"]})
         joker_usable = len(joker_bombs) > 0 and W["D_JOKER"] and S["oppLen"] <= 3
         if not follows and not joker_usable:

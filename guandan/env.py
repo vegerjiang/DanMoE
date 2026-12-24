@@ -37,21 +37,9 @@ def new_table(seed: int, level: int) -> Game:
 def _legal_with_pass(g: Game, seat: int):
     """返回 (动作列表, 是否可过)。跟随时可过（动作 0 = 过，特征全零）。
 
-    引擎的 genLeads/genFollows 不枚举王对（对子分支只到 14），但
-    validatePlay/parseSel 认两张同点王为合法对子（key 900/1000，压一切普通对）。
-    动作空间按真实规则补齐（与 v4 注释里的「引擎能力对照」一致）。"""
+    合法着法直接取引擎枚举；王对、王的三张和多张王炸都由 genLeads/genFollows 产出。"""
     legal = g.legal_moves(seat)
-    hand = g.hands[seat]
     following = g.cur is not None and g.cur["seat"] != seat
-    req = g.cur["interp"] if following else None
-    from .rules import is_joker
-    for jr, key in ((100, 900), (101, 1000)):
-        same = [c for c in hand if c.r == jr]
-        if len(same) >= 2:
-            ok = (not following) or (req["type"] == "pair" and req["key"] < key)
-            if ok:
-                legal.append({"cards": same[:2],
-                              "interp": {"type": "pair", "n": 2, "key": key, "main": jr}})
     if following:
         return legal, True
     return legal, False
